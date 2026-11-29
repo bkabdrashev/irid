@@ -427,7 +427,210 @@ struct Irgen {
   B8          fatal_ready;
   Loc         ast_loc;
 };
+typedef struct Range Range;
+struct Range {
+  I64 lo;
+  I64 hi;
+};
 
+typedef enum Scalar_Kind {
+  Scalar_Kind_int,
+  Scalar_Kind_float,
+} Scalar_Kind;
+
+typedef struct Scalar Scalar;
+struct Scalar {
+  Scalar_Kind kind;
+  I16         bits_exp;
+  I16         bits_man;
+  I32         length;
+  Range       pairs[];
+};
+
+typedef struct Scalar_Pair Scalar_Pair;
+struct Scalar_Pair { Scalar* one; Scalar* two; };
+
+typedef struct Pointer Pointer;
+struct Pointer {
+  Type* declared;
+  Hash_Set set;
+};
+
+typedef struct Pointer_Pair Pointer_Pair;
+struct Pointer_Pair { Pointer* one; Pointer* two; };
+
+typedef struct Function Function;
+struct Function {
+  Fun* fun;
+  Str* foreign_name;
+  I32  foreign_id; // TODO: it is better not to create foreign_id; instead rely on foreign_name since it should be unique per declared
+  Type* arg;
+  Type* ret;
+};
+
+typedef struct Functions Functions;
+struct Functions {
+  I32       length;
+  Function* base[];
+};
+
+typedef struct Field Field;
+struct Field {
+  I32   offset;
+  I32   pos;
+  Cell* cell;
+  Str*  name;
+  Type* type;
+};
+
+typedef struct Record Record;
+struct Record {
+  I32      length;
+  Str**    names;
+  Type**   types;
+  // NOTE: computed below
+  I32*     offsets;
+  Hash_Map position_from_name;
+};
+
+typedef struct Join Join;
+struct Join {
+  Hash_Set  records;
+};
+
+typedef struct Types Types;
+struct Types {
+  I32    length;
+  Type*  base[];
+};
+
+typedef struct Array Array;
+struct Array {
+  I32    length;
+  Type*  of_type;
+  Type*  types[];
+};
+
+typedef struct Span Span;
+struct Span {
+  Type*  length;
+  Type*  of_type;
+};
+
+typedef enum Type_Kind {
+  Type_Kind_none,
+  Type_Kind_undefined,
+  Type_Kind_type,
+  Type_Kind_scalar,
+  Type_Kind_ptr,
+  Type_Kind_array,
+  Type_Kind_span,
+  Type_Kind_record,
+  Type_Kind_fun,
+  Type_Kind_join_records,
+} Type_Kind;
+
+typedef enum Type_Flag {
+  Type_Flag_size_defined   = 1 << 0,
+  Type_Flag_comptime_const = 1 << 1,
+} Type_Flag;
+
+struct Type {
+  Type_Kind kind;
+  Type_Flag flag;
+  I16 bits_align;
+  I16 bits_size;
+  union {
+    U64       value;
+    Type*     type;
+    Pointer*  pointer;
+    Array*    array;
+    Span*     span;
+    Scalar*   scalar;
+    Record*   record;
+    Function* function;
+    Str*      str;
+    Join*     join;
+  };
+};
+
+typedef struct Type_Pair Type_Pair;
+struct Type_Pair { Type* one; Type* two; };
+
+typedef struct Type_Pool Type_Pool;
+struct Type_Pool {
+  Type* base;
+  I32   length;
+};
+
+typedef struct Sem_Narrowed Sem_Narrowed;
+struct Sem_Narrowed {
+  Cell*         cell;
+  Type*         type;
+  Sem_Narrowed* next;
+};
+typedef struct Sem_Tasks Sem_Tasks;
+struct Sem_Tasks {
+  Block*        block;
+  Type*         type;
+  Cell*         cell;
+  Sem_Narrowed* narrowed;
+};
+
+typedef struct Sem Sem;
+struct Sem {
+  Arena* temp_arena;
+  Arena* perm_arena;
+  Functions* foreign_funs;
+  Type**     type_of_irs;
+  Type_Pool  types;
+
+  Hash_Set  type_set;
+  Hash_Set  type_type_set;
+  Hash_Set  record_set;
+  Hash_Set  pointer_set;
+  Hash_Set  scalar_set;
+  Hash_Set  array_set;
+  Hash_Set  span_set;
+  Hash_Set  function_set;
+  Hash_Set  join_set;
+
+  Type* type_none;
+  Type* type_undef;
+  Type* type_empty_record;
+  Type* type_zero;
+  Type* type_one;
+  Type* type_zero_one;
+  Type* type_len;
+  Type* fun_len;
+  Type* fun_bits;
+  Type* fun_float;
+  Type* fun_type_type;
+  Type* rec_foreign;
+  Type* fun_foreign_c;
+  Type* bytes_range;
+
+  Type** elements;
+
+  Str*  str_ptr;
+  Str*  str_c;
+  struct {
+    Type* len;
+  } builtin;
+
+  I32 sccid;
+  Blocks* scc_stack;
+  Fun* current_fun;
+
+  Diags* diags;
+  jmp_buf fatal;
+  B8 fatal_ready;
+  Ir* current_ir;
+  Loc current_loc;
+  Block* current_block;
+};
+
+Sem   sem   = {};
 Irgen irgen = {};
 
 Diag* irgen_diag_impl(Diag_Code code, Loc loc, Cstr compiler_file, I32 compiler_line) {
@@ -840,6 +1043,7 @@ Fun* irgen_fun_top(void) {
   return fun;
 }
 
+Type* sem_var_declare(Var* var);
 Var* irgen_var_new(void) {
   Fun* fun = irgen_fun_top();
   Var* var = &new(irgen.vars);
@@ -1197,7 +1401,6 @@ Fun* irgen_fun_enter(void) {
   Var* ret_var = irgen_var_new();
   fun->ret_ir = irgen_push_var(ret_var);
   fun->ret_ir->var->name = str_from_cstr("__ret");
-  // irgen_var_declare(fun->ret_ir->var, ret_decl); // TODO: declare return var
   return fun;
 }
 
@@ -2004,6 +2207,81 @@ Fun_Pool irgen_ast_root(Sources sources, Arena* arena, Ast* ast) {
     hash_map_put(&irgen.builtins, irgen.str_foreign, sym);
   }
 
+  Arena* temp = arena_init(arena->capacity);
+  sem.perm_arena = arena;
+  sem.temp_arena = temp;
+  sem.diags = &sources.diags;
+  sem.current_ir = 0;
+  sem.current_block = 0;
+  sem.sccid = 0;
+  sem.scc_stack = arena_push(arena, sizeof(Blocks) + sizeof(Block*)*irgen.blocks.length);
+  sem.scc_stack->length = 0;
+  sem.type_of_irs = arena_push_zero_type(arena, Type*, 3 * sources.ast_count);
+  sem.types = pool(arena, Type, 3 * sources.ast_count);
+
+  sem.elements = arena_push_type(arena, I32, 3 * sources.ast_count);
+
+  fa_init(sem.perm_arena, sem.foreign_funs, sources.ast_count);
+  fa_add(sem.foreign_funs, 0);
+
+  sem.type_set      = hash_set_init(arena, sources.ast_count);
+  sem.type_type_set = hash_set_init(arena, sources.ast_count);
+  sem.record_set    = hash_set_init(arena, sources.ast_count);
+  sem.scalar_set    = hash_set_init(arena, sources.ast_count);
+  sem.pointer_set   = hash_set_init(arena, sources.ast_count);
+  sem.array_set     = hash_set_init(arena, sources.ast_count);
+  sem.span_set      = hash_set_init(arena, sources.ast_count);
+  sem.function_set  = hash_set_init(arena, sources.ast_count);
+  sem.join_set      = hash_set_init(arena, sources.ast_count);
+
+  sem.type_none = &new(sem.types);
+  sem.type_none->kind = Type_Kind_none;
+  sem.type_undef = &new(sem.types);
+  sem.type_undef->kind = Type_Kind_undefined;
+
+  sem.type_empty_record = &new(sem.types);
+  sem.type_empty_record->kind = Type_Kind_record;
+  sem.type_empty_record->record = arena_push(sem.perm_arena, sizeof(Record));
+  sem.type_empty_record->record->length = 0;
+
+  sem.fun_bits = &new(sem.types);
+  sem.fun_bits->kind = Type_Kind_none;
+  type_of_ir_put(irgen.irid_bits, sem.fun_bits);
+
+  sem.fun_float = &new(sem.types);
+  sem.fun_float->kind = Type_Kind_none;
+  type_of_ir_put(irgen.irid_float, sem.fun_float);
+
+  sem.fun_len = &new(sem.types);
+  sem.fun_len->kind = Type_Kind_none;
+  type_of_ir_put(irgen.irid_len, sem.fun_len);
+
+  sem.fun_type_type = &new(sem.types);
+  sem.fun_type_type->kind = Type_Kind_none;
+  type_of_ir_put(irgen.irid_type, sem.fun_type_type);
+
+  {
+    sem.str_c = str_from_cstr("c");
+
+    sem.fun_foreign_c = &new(sem.types);
+    sem.fun_foreign_c->kind = Type_Kind_none;
+    Record* record_foreign = type_record_init(1);
+    record_foreign->types[0] = sem.fun_foreign_c;
+    record_foreign->names[0] = sem.str_c;
+    hash_map_put_i32(&record_foreign->position_from_name, sem.str_c, 0);
+    sem.rec_foreign = type_record(record_foreign);
+    type_of_ir_put(irgen.irid_foreign, sem.rec_foreign);
+  }
+
+  sem.bytes_range = type_range(I8_MIN, I8_MAX);
+
+  sem.type_len      = type_size_defined(64, type_range(0, I64_MAX));
+  sem.type_zero     = type_int(0);
+  sem.type_one      = type_int(1);
+  sem.type_zero_one = type_range(0, 1);
+
+  sem.str_ptr = str_from_cstr("ptr");
+
   {
     irgen.str_main = str_from_cstr("main");
     irgen.ast_loc  = ast->loc;
@@ -2025,12 +2303,14 @@ Fun_Pool irgen_ast_root(Sources sources, Arena* arena, Ast* ast) {
 
   if (setjmp(irgen.fatal) != 0) {
     irgen.fatal_ready = false;
+    arena_free(temp);
     arena_free(irgen.temp_block_arena);
     arena_free(irgen.temp_var_arena);
     arena_free(irgen.temp_ir_arena);
     return (Fun_Pool){0};
   }
   irgen.fatal_ready = true;
+  sem.fatal_ready   = true;
 
   for (I32 i = 0; i < sources.pool.length; i++) {
     Source* source = &sources.pool.base[i];
@@ -2057,7 +2337,7 @@ Fun_Pool irgen_ast_root(Sources sources, Arena* arena, Ast* ast) {
         Sym* sym = hash_map_get(*scope, str);
         irgen.ast_loc = sym->ast->loc;
         rec->names[j] = str;
-        rec->irs[j]   = irgen_push_unary(Ir_Kind_load, sym->ir);
+        rec->irs[j]   = irgen_push_unary(Ir_Kind_typeof_load, sym->ir);
         hash_map_put_i32(&rec->position_from_name, str, j);
       }
       irgen.ast_loc = saved;
@@ -2076,6 +2356,7 @@ Fun_Pool irgen_ast_root(Sources sources, Arena* arena, Ast* ast) {
   // del(irgen.scope_stack);
 
   irgen.fatal_ready = false;
+  arena_free(temp);
   arena_free(irgen.temp_block_arena);
   arena_free(irgen.temp_var_arena);
   arena_free(irgen.temp_ir_arena);

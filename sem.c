@@ -1,208 +1,3 @@
-typedef struct Range Range;
-struct Range {
-  I64 lo;
-  I64 hi;
-};
-
-typedef enum Scalar_Kind {
-  Scalar_Kind_int,
-  Scalar_Kind_float,
-} Scalar_Kind;
-
-typedef struct Scalar Scalar;
-struct Scalar {
-  Scalar_Kind kind;
-  I16         bits_exp;
-  I16         bits_man;
-  I32         length;
-  Range       pairs[];
-};
-
-typedef struct Scalar_Pair Scalar_Pair;
-struct Scalar_Pair { Scalar* one; Scalar* two; };
-
-typedef struct Pointer Pointer;
-struct Pointer {
-  Type*    declared;
-  Hash_Set set;
-};
-
-typedef struct Pointer_Pair Pointer_Pair;
-struct Pointer_Pair { Pointer* one; Pointer* two; };
-
-typedef struct Function Function;
-struct Function {
-  Fun* fun;
-  Str* foreign_name;
-  I32  foreign_id; // TODO: it is better not to create foreign_id; instead rely on foreign_name since it should be unique per declared
-  Type* arg;
-  Type* ret;
-};
-
-typedef struct Functions Functions;
-struct Functions {
-  I32       length;
-  Function* base[];
-};
-
-typedef struct Field Field;
-struct Field {
-  I32   offset;
-  I32   pos;
-  Cell* cell;
-  Str*  name;
-  Type* type;
-};
-
-typedef struct Record Record;
-struct Record {
-  I32      length;
-  Str**    names;
-  Type**   types;
-  // NOTE: computed below
-  I32*     offsets;
-  Hash_Map position_from_name;
-};
-
-typedef struct Join Join;
-struct Join {
-  Hash_Set  records;
-};
-
-typedef struct Types Types;
-struct Types {
-  I32    length;
-  Type*  base[];
-};
-
-typedef struct Array Array;
-struct Array {
-  I32    length;
-  Type*  of_type;
-  Type*  types[];
-};
-
-typedef struct Span Span;
-struct Span {
-  Type*  length;
-  Type*  of_type;
-};
-
-typedef enum Type_Kind {
-  Type_Kind_none,
-  Type_Kind_undefined,
-  Type_Kind_type,
-  Type_Kind_scalar,
-  Type_Kind_ptr,
-  Type_Kind_array,
-  Type_Kind_span,
-  Type_Kind_record,
-  Type_Kind_fun,
-  Type_Kind_join_records,
-} Type_Kind;
-
-typedef enum Type_Flag {
-  Type_Flag_size_defined   = 1 << 0,
-  Type_Flag_comptime_const = 1 << 1,
-} Type_Flag;
-
-struct Type {
-  Type_Kind kind;
-  Type_Flag flag;
-  I16 bits_align;
-  I16 bits_size;
-  union {
-    U64       value;
-    Type*     type;
-    Pointer*  pointer;
-    Array*    array;
-    Span*     span;
-    Scalar*   scalar;
-    Record*   record;
-    Function* function;
-    Str*      str;
-    Join*     join;
-  };
-};
-
-typedef struct Type_Pool Type_Pool;
-struct Type_Pool {
-  Type* base;
-  I32   length;
-};
-
-typedef struct Sem_Narrowed Sem_Narrowed;
-struct Sem_Narrowed {
-  Cell*         cell;
-  Type*         type;
-  Sem_Narrowed* next;
-};
-typedef struct Sem_Tasks Sem_Tasks;
-struct Sem_Tasks {
-  Block*        block;
-  Type*         type;
-  Cell*         cell;
-  Sem_Narrowed* narrowed;
-};
-
-typedef struct Sem Sem;
-struct Sem {
-  Arena* temp_arena;
-  Arena* perm_arena;
-  Functions* foreign_funs;
-  Type**     type_of_irs;
-  Type_Pool  types;
-
-  Hash_Set  type_set;
-  Hash_Set  type_type_set;
-  Hash_Set  record_set;
-  Hash_Set  pointer_set;
-  Hash_Set  scalar_set;
-  Hash_Set  array_set;
-  Hash_Set  span_set;
-  Hash_Set  function_set;
-  Hash_Set  join_set;
-
-  Type* type_none;
-  Type* type_undef;
-  Type* type_empty_record;
-  Type* type_zero;
-  Type* type_one;
-  Type* type_zero_one;
-  Type* type_len;
-  Type* fun_len;
-  Type* fun_bits;
-  Type* fun_float;
-  Type* fun_type_type;
-  Type* rec_foreign;
-  Type* fun_foreign_c;
-  Type* bytes_range;
-
-  Type** elements;
-
-  Str*  str_ptr;
-  Str*  str_c;
-  struct {
-    Type* len;
-  } builtin;
-
-  I32 sccid;
-  Blocks* scc_stack;
-  Fun* current_fun;
-
-  Diags* diags;
-  jmp_buf fatal;
-  B8 fatal_ready;
-  Ir* current_ir;
-  Loc current_loc;
-  Block* current_block;
-};
-
-Sem sem = {};
-
-typedef struct Type_Pair Type_Pair;
-struct Type_Pair { Type* one; Type* two; };
-
 Field type_record_get_by_name(Record* record, Str* name);
 Field type_record_get_by_position(Record* record, I32 pos);
 Type* type_of_cell(Block* block, Cell* cell, Type* declared);
@@ -1035,10 +830,8 @@ B8 type_is_subtype(Block* block, Type* one, Type* two) {
   return result;
 }
 
-void sem_ir(Block* block, Ir* ir);
 Type* type_of_ir(Ir* ir) {
   I32 irid = ir - irgen.irs.base;
-  sem_ir(sem.current_block, ir);
   Type* type = sem.type_of_irs[irid];
   return type;
 }
@@ -2868,6 +2661,9 @@ Type* type_of_cell_defined(Block* block, Cell* cell, Type* declared, Loc loc) {
     }
   }
   else {
+    if (sem.current_fun->name == str_from_cstr("draw")) {
+      printf("hel\n");
+    }
     result = type_of_cell(block, cell, declared);
     if (result == sem.type_undef) {
       Str* name = irgen.str_anon; // TODO:
@@ -4354,11 +4150,11 @@ void sem_dfs_postorder(Block* block, Blocks* postorder) {
   fa_add(postorder, block);
 }
 
-Blocks* sem_cfg_rpo(Fun* fun) {
-  I32 n = fun->blocks->length;
+Blocks* sem_cfg_rpo(Blocks* blocks) {
+  I32 n = blocks->length;
   Blocks* postorder = arena_push(sem.temp_arena, sizeof(Blocks) + n*sizeof(Block*));
   postorder->length = 0;
-  sem_dfs_postorder(fun->blocks->base[0], postorder);
+  sem_dfs_postorder(blocks->base[0], postorder);
 
   Blocks* rpo = arena_push(sem.temp_arena, sizeof(Blocks) + postorder->length*sizeof(Block*));
   rpo->length = 0;
@@ -4378,9 +4174,9 @@ Block* sem_dom_intersect(Block* one, Block* two) {
   return one;
 }
 
-void sem_cfg_doms(Fun* fun, Blocks* rpo) {
-  for (I32 i = 0; i < fun->blocks->length; i++) {
-    fun->blocks->base[i]->idom = 0;
+void sem_cfg_doms(Blocks* blocks, Blocks* rpo) {
+  for (I32 i = 0; i < blocks->length; i++) {
+    blocks->base[i]->idom = 0;
   }
   Block* entry = rpo->base[0];
   entry->idom = entry;
@@ -4430,8 +4226,8 @@ Type* sem_fun(Fun* fun) {
     sem_block_preds_init(block);
   }
 
-  Blocks*  rpo = sem_cfg_rpo(fun);
-                 sem_cfg_doms(fun, rpo);
+  Blocks*  rpo = sem_cfg_rpo(fun->blocks);
+                 sem_cfg_doms(fun->blocks, rpo);
   for (I32 b = 0; b < fun->blocks->length; b++) {
     Block* block = fun->blocks->base[b];
     for (I32 p = 0; p < block->preds.length; p++) {
@@ -4500,84 +4296,8 @@ Type* sem_fun(Fun* fun) {
 }
 
 void sem_funs(Arena* arena, Fun_Pool funs, Diags* diags) {
-  Arena* temp = arena_init(arena->capacity);
-  sem.perm_arena = arena;
-  sem.temp_arena = temp;
-  sem.diags = diags;
-  sem.current_ir = 0;
-  sem.current_block = 0;
-  sem.sccid = 0;
-  sem.scc_stack = arena_push(arena, sizeof(Blocks) + sizeof(Block*)*irgen.blocks.length);
-  sem.scc_stack->length = 0;
-  sem.type_of_irs = arena_push_zero_type(arena, Type*, 3 * irgen.irs.length);
-  sem.types = pool(arena, Type, 3 * irgen.irs.length);
-
-  sem.elements = arena_push_type(arena, I32, 3 * irgen.irs.length);
-
-  fa_init(sem.perm_arena, sem.foreign_funs, irgen.irs.length);
-  fa_add(sem.foreign_funs, 0);
-
-  sem.type_set      = hash_set_init(arena, irgen.irs.length);
-  sem.type_type_set = hash_set_init(arena, irgen.irs.length);
-  sem.record_set    = hash_set_init(arena, irgen.irs.length);
-  sem.scalar_set    = hash_set_init(arena, irgen.irs.length);
-  sem.pointer_set   = hash_set_init(arena, irgen.irs.length);
-  sem.array_set     = hash_set_init(arena, irgen.irs.length);
-  sem.span_set      = hash_set_init(arena, irgen.irs.length);
-  sem.function_set  = hash_set_init(arena, irgen.irs.length);
-  sem.join_set      = hash_set_init(arena, irgen.irs.length);
-
-  sem.type_none = &new(sem.types);
-  sem.type_none->kind = Type_Kind_none;
-  sem.type_undef = &new(sem.types);
-  sem.type_undef->kind = Type_Kind_undefined;
-
-  sem.type_empty_record = &new(sem.types);
-  sem.type_empty_record->kind = Type_Kind_record;
-  sem.type_empty_record->record = arena_push(sem.perm_arena, sizeof(Record));
-  sem.type_empty_record->record->length = 0;
-
-  sem.fun_bits = &new(sem.types);
-  sem.fun_bits->kind = Type_Kind_none;
-  type_of_ir_put(irgen.irid_bits, sem.fun_bits);
-
-  sem.fun_float = &new(sem.types);
-  sem.fun_float->kind = Type_Kind_none;
-  type_of_ir_put(irgen.irid_float, sem.fun_float);
-
-  sem.fun_len = &new(sem.types);
-  sem.fun_len->kind = Type_Kind_none;
-  type_of_ir_put(irgen.irid_len, sem.fun_len);
-
-  sem.fun_type_type = &new(sem.types);
-  sem.fun_type_type->kind = Type_Kind_none;
-  type_of_ir_put(irgen.irid_type, sem.fun_type_type);
-
-  {
-    sem.str_c = str_from_cstr("c");
-
-    sem.fun_foreign_c = &new(sem.types);
-    sem.fun_foreign_c->kind = Type_Kind_none;
-    Record* record_foreign = type_record_init(1);
-    record_foreign->types[0] = sem.fun_foreign_c;
-    record_foreign->names[0] = sem.str_c;
-    hash_map_put_i32(&record_foreign->position_from_name, sem.str_c, 0);
-    sem.rec_foreign = type_record(record_foreign);
-    type_of_ir_put(irgen.irid_foreign, sem.rec_foreign);
-  }
-
-  sem.bytes_range = type_range(I8_MIN, I8_MAX);
-
-  sem.type_len      = type_size_defined(64, type_range(0, I64_MAX));
-  sem.type_zero     = type_int(0);
-  sem.type_one      = type_int(1);
-  sem.type_zero_one = type_range(0, 1);
-
-  sem.str_ptr = str_from_cstr("ptr");
-
   if (setjmp(sem.fatal) != 0) {
     sem.fatal_ready = false;
-    arena_free(temp);
     return;
   }
   sem.fatal_ready = true;
@@ -4589,7 +4309,6 @@ void sem_funs(Arena* arena, Fun_Pool funs, Diags* diags) {
     }
   }
   sem.fatal_ready = false;
-  arena_free(temp);
 }
 
 void _test_sem(Cstr source_data, Cstr expected, Cstr file_name, I32 line) {
