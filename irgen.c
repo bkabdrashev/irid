@@ -3438,6 +3438,15 @@ Type* type_join(Type* one, Type* two) {
 }
 
 Type* type_var(Var* var) {
+  Type* result = sem.type_none;
+  Type* type = &new(sem.types);
+        type->kind         = Type_Kind_var;
+        type->bits_size    = 64;
+        type->bits_align   = 64;
+        type->flag         = Type_Flag_size_defined;
+        type->var          = var;
+  result = type_in_set(type);
+  return result;
 }
 
 Type* type_pointer(Pointer* pointer) {
@@ -5151,6 +5160,10 @@ void sem_ir(Block* block, Ir* ir) {
       Pointer* ptr = ptr_type->pointer;
       result = ptr->declared;
     }
+    else if (ptr_type->kind == Type_Kind_var) {
+      Var* var = ptr_type->var;
+      result = sem_declare_resolve(var);
+    }
     else if (ptr_type->kind == Type_Kind_array) {
       if (ptr_type->array->length == 0) {
         sem_error_type(Diag_Code_invalid_dereference, ir->loc, ptr_type);
@@ -5178,6 +5191,11 @@ void sem_ir(Block* block, Ir* ir) {
       else {
         result = ptr_type->pointer->declared;
       }
+    }
+    else if (ptr_type->kind == Type_Kind_var) {
+      Var* var = ptr_type->var;
+      Type* declared = sem_declare_resolve(var);
+      result = type_of_cell_defined(block, var->cell, declared, ir->loc);
     }
     else if (ptr_type->kind == Type_Kind_array) {
       if (ptr_type->array->length == 0) {
@@ -5799,6 +5817,7 @@ void sem_funs(Arena* arena, Fun_Pool funs, Diags* diags) {
   }
   sem.fatal_ready = true;
 
+  fa_init(arena, sem.scc_stack, sem.blocks.length);
   for (I32 f = 0; f < funs.length; f++) {
     Fun* fun = &funs.base[f];
     if (fun->kind != Fun_Kind_macro) {
@@ -5806,6 +5825,7 @@ void sem_funs(Arena* arena, Fun_Pool funs, Diags* diags) {
     }
   }
   sem.fatal_ready = false;
+  arena_free(sem.temp_arena);
 }
 
 
@@ -6506,15 +6526,12 @@ Fun_Pool sem_ast_root(Sources sources, Arena* arena, Ast* ast) {
     hash_map_put(&sem.builtins, sem.str_foreign, sym);
   }
 
-  Arena* temp = arena_init(arena->capacity);
   sem.perm_arena = arena;
-  sem.temp_arena = temp;
+  sem.temp_arena = arena_init(arena->capacity);
   sem.diags = &sources.diags;
   sem.current_ir = 0;
   sem.current_block = 0;
   sem.sccid = 0;
-  sem.scc_stack = arena_push(arena, sizeof(Blocks) + sizeof(Block*)*sem.blocks.length);
-  sem.scc_stack->length = 0;
   sem.type_of_irs = arena_push_zero_type(arena, Type*, 3 * sources.ast_count);
   sem.types = pool(arena, Type, 3 * sources.ast_count);
 
@@ -6602,7 +6619,7 @@ Fun_Pool sem_ast_root(Sources sources, Arena* arena, Ast* ast) {
 
   if (setjmp(sem.fatal) != 0) {
     sem.fatal_ready = false;
-    arena_free(temp);
+    arena_free(sem.temp_arena);
     arena_free(sem.temp_block_arena);
     arena_free(sem.temp_var_arena);
     arena_free(sem.temp_ir_arena);
@@ -6655,7 +6672,6 @@ Fun_Pool sem_ast_root(Sources sources, Arena* arena, Ast* ast) {
   // del(sem.scope_stack);
 
   sem.fatal_ready = false;
-  arena_free(temp);
   arena_free(sem.temp_block_arena);
   arena_free(sem.temp_var_arena);
   arena_free(sem.temp_ir_arena);
@@ -6679,6 +6695,7 @@ void _test_ir(Cstr source_data, Cstr expected, Cstr file_name, I32 line) {
     fputs(diag_render_all(arena, &sources.diags, false), stdout);
     assert(0);
   }
+  arena_free(sem.temp_arena);
   arena_free(arena);
   str_free();
   arena_free(source->arena);

@@ -47,7 +47,7 @@ LLVMTypeRef llvm_of_type_function(Function* function) {
     arg_types = 0;
     arg_count = 0;
   }
-  else if (function->foreign_name != irgen.str_nil) {
+  else if (function->foreign_name != sem.str_nil) {
     if (function->arg->kind == Type_Kind_record) {
       Record* record = function->arg->record;
       arg_types = arena_push(llvm_gen.perm_arena, record->length * sizeof(LLVMTypeRef));
@@ -166,32 +166,32 @@ LLVMTypeRef llvm_of_type(Type* type) {
 }
 
 LLVMValueRef llvm_of_ir(Ir* ir) {
-  I32 irid = ir - irgen.irs.base;
+  I32 irid = ir - sem.irs.base;
   return llvm_gen.irs[irid];
 }
 
 void llvm_of_ir_put(Ir* ir, LLVMValueRef val) {
-  I32 irid = ir - irgen.irs.base;
+  I32 irid = ir - sem.irs.base;
   llvm_gen.irs[irid] = val;
 }
 
 LLVMValueRef llvm_of_var(Var* var) {
-  I32 varid = var - irgen.vars.base;
+  I32 varid = var - sem.vars.base;
   return llvm_gen.vars[varid];
 }
 
 void llvm_of_var_put(Var* var, LLVMValueRef val) {
-  I32 varid = var - irgen.vars.base;
+  I32 varid = var - sem.vars.base;
   llvm_gen.vars[varid] = val;
 }
 
 LLVMBasicBlockRef llvm_of_block(Block* block) {
-  I32 blockid = block - irgen.blocks.base;
+  I32 blockid = block - sem.blocks.base;
   return llvm_gen.blocks[blockid];
 }
 
 void llvm_of_block_put(Block* block, LLVMBasicBlockRef bb) {
-  I32 blockid = block - irgen.blocks.base;
+  I32 blockid = block - sem.blocks.base;
   llvm_gen.blocks[blockid] = bb;
 }
 
@@ -201,12 +201,12 @@ LLVMTypeRef llvm_type_of_ir(LLVMContextRef context, Ir* ir) {
 }
 
 LLVMValueRef llvm_of_fun(Fun* fun) {
-  I32 funid = fun - irgen.funs.base;
+  I32 funid = fun - sem.funs.base;
   return llvm_gen.funs[funid];
 }
 
 void llvm_of_fun_put(Fun* fun, LLVMValueRef val) {
-  I32 funid = fun - irgen.funs.base;
+  I32 funid = fun - sem.funs.base;
   llvm_gen.funs[funid] = val;
 }
 
@@ -545,7 +545,7 @@ void llvm_ir(Ir* ir) {
         llvm_args = 0;
         llvm_arg_count = 0;
       }
-      else if (fun_type->function->foreign_name != irgen.str_nil && arg_type->kind == Type_Kind_record) {
+      else if (fun_type->function->foreign_name != sem.str_nil && arg_type->kind == Type_Kind_record) {
         if (arg_type->kind == Type_Kind_record) {
           Record* record = arg_type->record;
           LLVMValueRef llvm_arg = llvm_of_ir(ir_arg);
@@ -631,7 +631,7 @@ void llvm_ir(Ir* ir) {
         result = LLVMBuildStructGEP2(llvm_gen.builder, llvm_type, ptr, position, "");
       }
       else if (object_type->kind == Type_Kind_array) {
-        assert(ir->name_offset.at == irgen.str_len);
+        assert(ir->name_offset.at == sem.str_len);
         LLVMValueRef ptr = llvm_of_ir(ir->name_offset.of);
         LLVMTypeRef llvm_type = llvm_of_type(object_type);
         result = LLVMBuildStructGEP2(llvm_gen.builder, llvm_type, ptr, 0, "");
@@ -885,11 +885,11 @@ LLVMValueRef llvm_fun(Fun* fun) {
 
 I32 llvm_funs(Arena* arena, Fun_Pool funs) {
   llvm_gen.perm_arena = arena;
-  llvm_gen.blocks = arena_push(arena, irgen.blocks.length * sizeof(LLVMBasicBlockRef));
-  llvm_gen.irs    = arena_push(arena, irgen.irs.length    * sizeof(LLVMValueRef));
-  llvm_gen.vars   = arena_push(arena, irgen.vars.length    * sizeof(LLVMValueRef));
+  llvm_gen.blocks = arena_push(arena, sem.blocks.length * sizeof(LLVMBasicBlockRef));
+  llvm_gen.irs    = arena_push(arena, sem.irs.length    * sizeof(LLVMValueRef));
+  llvm_gen.vars   = arena_push(arena, sem.vars.length    * sizeof(LLVMValueRef));
   llvm_gen.types  = arena_push_zero(arena, sem.types.length  * sizeof(LLVMTypeRef));
-  llvm_gen.funs   = arena_push_zero(arena, irgen.funs.length * sizeof(LLVMValueRef));
+  llvm_gen.funs   = arena_push_zero(arena, sem.funs.length * sizeof(LLVMValueRef));
   llvm_gen.foreign_funs = arena_push_zero(arena, sem.foreign_funs->length * sizeof(LLVMValueRef));
 
   llvm_gen.context = LLVMContextCreate();
@@ -918,7 +918,7 @@ I32 llvm_funs(Arena* arena, Fun_Pool funs) {
       arg_types = 0;
       arg_count = 0;
     }
-    else if (function->foreign_name != irgen.str_nil) {
+    else if (function->foreign_name != sem.str_nil) {
       if (function->arg->kind == Type_Kind_record) {
         Record* record = function->arg->record;
         arg_types = arena_push(llvm_gen.perm_arena, record->length * sizeof(LLVMTypeRef));
@@ -1045,7 +1045,7 @@ void _test_llvm(Cstr source_data, Cstr expected, Cstr file_name, I32 line) {
   Tokens    tokens  = lex_source(source, &sources.diags);
   Ast*      ast     = parse_tokens(&sources, tokens);
   Arena*    arena   = arena_init(KB(2) * sources.ast_count);
-  Fun_Pool  funs    = irgen_ast_root(sources, arena, ast);
+  Fun_Pool  funs    = sem_ast_root(sources, arena, ast);
   if (diags_has_errors(&sources.diags)) {
     fputs(diag_render_all(arena, &sources.diags, false), stdout);
     assert(0);
