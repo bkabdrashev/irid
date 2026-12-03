@@ -1045,7 +1045,7 @@ void _test_llvm(Cstr source_data, Cstr expected, Cstr file_name, I32 line) {
   Tokens    tokens  = lex_source(source, &sources.diags);
   Ast*      ast     = parse_tokens(&sources, tokens);
   Arena*    arena   = arena_init(KB(2) * sources.ast_count);
-  Fun_Pool  funs    = sem_ast_root(sources, arena, ast);
+  Fun_Pool  funs    = sem_ast_root(&sources, arena, ast);
   if (diags_has_errors(&sources.diags)) {
     fputs(diag_render_all(arena, &sources.diags, false), stdout);
     assert(0);

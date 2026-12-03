@@ -4494,7 +4494,7 @@ Type* sem_declare_resolve(Var* var) {
       sem_block(block);
     }
   }
-  Type* type;
+  Type* type = 0;
   if (var->declared_ir) {
     type = type_of_ir(var->declared_ir);
     if (type) {
@@ -4588,6 +4588,16 @@ Type* sem_name_offset(Block* block, Ir* ir) {
         sem_error_type(Diag_Code_invalid_field_base, ir->loc, declared);
       }
     }
+  }
+  else if (of_type->kind == Type_Kind_var) {
+    Var*  var      = of_type->var;
+    Type* declared = sem_declare_resolve(var);
+    Field field    = sem_get_field_by_name(block, ir, var->cell, declared, ir->name_offset.at);
+    Pointer* pointer = arena_push(sem.perm_arena, sizeof(Pointer));
+             pointer->declared = field.type;
+             pointer->set = hash_set_init(sem.perm_arena, 1);
+    hash_set_put(&pointer->set, field.cell);
+    result = type_pointer(pointer);
   }
   else if (of_type->kind == Type_Kind_record) {
     Field field = type_record_get_by_name(of_type->record, ir->name_offset.at);
@@ -5076,8 +5086,8 @@ void sem_ir(Block* block, Ir* ir) {
   case Ir_Kind_ptr_offset: {
     Type* of_type = type_of_ir(ir->binary.one);
     Type* at_type = type_of_ir(ir->binary.two);
-    if (of_type->kind == Type_Kind_ptr) {
-      if (at_type->kind == Type_Kind_scalar) {
+    if (at_type->kind == Type_Kind_scalar) {
+      if (of_type->kind == Type_Kind_ptr) {
         Type* declared = of_type->pointer->declared;
         Type* declared_of_type;
         if (declared->kind == Type_Kind_ptr) {
@@ -5097,18 +5107,38 @@ void sem_ir(Block* block, Ir* ir) {
         pointer->declared = declared_of_type;
         result = type_pointer(pointer);
       }
+      else if (of_type->kind == Type_Kind_var) {
+        Type* declared = sem_declare_resolve(of_type->var);
+        Type* declared_of_type;
+        if (declared->kind == Type_Kind_ptr) {
+          declared_of_type = declared->pointer->declared;
+        }
+        else if (declared->kind == Type_Kind_array) {
+          declared_of_type = declared->array->of_type;
+        }
+        else if (declared->kind == Type_Kind_span) {
+          declared_of_type = declared->span->of_type;
+        }
+        else {
+          sem_error_type(Diag_Code_invalid_field_base, ir->loc, declared);
+        }
+        Pointer* pointer = arena_push(sem.perm_arena, sizeof(Pointer));
+        pointer->set = hash_set_init(sem.perm_arena, 1);
+        pointer->declared = declared_of_type;
+        result = type_pointer(pointer);
+      }
+      else if (of_type->kind == Type_Kind_array) {
+        result = type_pointer_to(of_type->array->of_type);
+      }
+      else if (of_type->kind == Type_Kind_span) {
+        result = type_pointer_to(of_type->span->of_type);
+      }
       else {
-        sem_error_operand(ir->loc, "[]", at_type);
+        sem_error_operand(ir->loc, "[]", of_type);
       }
     }
-    else if (of_type->kind == Type_Kind_array) {
-      result = type_pointer_to(of_type->array->of_type);
-    }
-    else if (of_type->kind == Type_Kind_span) {
-      result = type_pointer_to(of_type->span->of_type);
-    }
     else {
-      sem_error_operand(ir->loc, "[]", of_type);
+      sem_error_operand(ir->loc, "[]", at_type);
     }
   } break;
   case Ir_Kind_position_offset: {
@@ -5137,6 +5167,22 @@ void sem_ir(Block* block, Ir* ir) {
       }
       else {
         sem_error_operand(ir->loc, ".", of_type);
+      }
+    }
+    else if (of_type->kind == Type_Kind_var) {
+      Var* var = of_type->var;
+      Type* declared = sem_declare_resolve(var);
+      if (declared->kind != Type_Kind_record) {
+        sem_error_operand(ir->loc, ".", of_type);
+      }
+      else {
+        Pointer* pointer = arena_push(sem.perm_arena, sizeof(Pointer));
+                 pointer->set = hash_set_init(sem.perm_arena, 1);
+        Cell* cell = var->cell;
+        Cell* cell_field  = &cell->cells->base[at];
+        pointer->declared = declared->record->types[at];
+        hash_set_put(&pointer->set, cell_field);
+        result = type_pointer(pointer);
       }
     }
     else if (of_type->kind == Type_Kind_record) {
@@ -5234,7 +5280,13 @@ void sem_ir(Block* block, Ir* ir) {
         }
       }
     }
+    else if (lhs->kind == Type_Kind_var) {
+      Var* var = lhs->var;
+      Type* declared = sem_declare_resolve(var);
+      type_of_cell_put(block, &ir->binary.two, var->cell, declared, rhs);
+    }
     else {
+      assert(0);
       sem_error_type(Diag_Code_invalid_store, ir->loc, lhs);
     }
     result = rhs;
@@ -5784,8 +5836,7 @@ Type* sem_fun(Fun* fun) {
 
   if (fun->ret_ir->var->kind != Var_Kind_declared) {
     fun->ret_ir->var->declared = function->ret;
-    Type* ret_type = type_of_ir(fun->ret_ir);
-    assert(ret_type->kind == Type_Kind_ptr);
+    type_of_ir(fun->ret_ir);
   }
   fun->type = type_function(function);
 
@@ -6440,7 +6491,7 @@ Ir* sem_ast(Ast* ast) {
   return result;
 }
 
-Fun_Pool sem_ast_root(Sources sources, Arena* arena, Ast* ast) {
+Fun_Pool sem_ast_root(Sources* sources, Arena* arena, Ast* ast) {
   Arena* temp_block_arena = arena_init(arena->capacity);
   Arena* temp_var_arena   = arena_init(arena->capacity);
   Arena* temp_ir_arena    = arena_init(arena->capacity);
@@ -6448,12 +6499,12 @@ Fun_Pool sem_ast_root(Sources sources, Arena* arena, Ast* ast) {
   sem.temp_block_arena = temp_block_arena;
   sem.temp_var_arena   = temp_var_arena;
   sem.temp_ir_arena    = temp_ir_arena;
-  sem.diags = &sources.diags;
+  sem.diags = &sources->diags;
 
   {
     sem.str_count = (&sem.str_end - &sem.str_begin - 1);
     I32 char_count = sem.str_count * 32;
-    str_init(sources.char_count + char_count, sources.str_count + sem.str_count);
+    str_init(sources->char_count + char_count, sources->str_count + sem.str_count);
   }
 
   sem.str_nil  = str_from_cstr("");
@@ -6465,15 +6516,15 @@ Fun_Pool sem_ast_root(Sources sources, Arena* arena, Ast* ast) {
     sem.builtins = hash_map_init(sem.perm_arena, sem.irid_count);
   }
 
-  sem.funs        = pool(sem.perm_arena, Fun,      sources.ast_count);
-  sem.funs_temp   = pool(sem.perm_arena, Fun,      sources.ast_count);
-  sem.syms        = pool(sem.perm_arena, Sym,      sources.ast_count);
-  sem.vars        = pool(sem.perm_arena, Var,      sources.ast_count);
-  sem.blocks      = pool(sem.perm_arena, Block,    sources.ast_count);
-  sem.irs         = pool(sem.perm_arena, Ir,       3*sources.ast_count + sem.irid_count);
-  sem.records     = pool(sem.perm_arena, Rec,      sources.ast_count);
-  sem.fun_stack   = pool(sem.temp_block_arena, Fun_Ref,      sources.ast_count);
-  sem.scope_stack = pool(sem.temp_block_arena, Hash_Map_Ref, sources.ast_count);
+  sem.funs        = pool(sem.perm_arena, Fun,      sources->ast_count);
+  sem.funs_temp   = pool(sem.perm_arena, Fun,      sources->ast_count);
+  sem.syms        = pool(sem.perm_arena, Sym,      sources->ast_count);
+  sem.vars        = pool(sem.perm_arena, Var,      sources->ast_count);
+  sem.blocks      = pool(sem.perm_arena, Block,    sources->ast_count);
+  sem.irs         = pool(sem.perm_arena, Ir,       3*sources->ast_count + sem.irid_count);
+  sem.records     = pool(sem.perm_arena, Rec,      sources->ast_count);
+  sem.fun_stack   = pool(sem.temp_block_arena, Fun_Ref,      sources->ast_count);
+  sem.scope_stack = pool(sem.temp_block_arena, Hash_Map_Ref, sources->ast_count);
   sem.uses        = 0;
 
   {
@@ -6528,27 +6579,26 @@ Fun_Pool sem_ast_root(Sources sources, Arena* arena, Ast* ast) {
 
   sem.perm_arena = arena;
   sem.temp_arena = arena_init(arena->capacity);
-  sem.diags = &sources.diags;
   sem.current_ir = 0;
   sem.current_block = 0;
   sem.sccid = 0;
-  sem.type_of_irs = arena_push_zero_type(arena, Type*, 3 * sources.ast_count);
-  sem.types = pool(arena, Type, 3 * sources.ast_count);
+  sem.type_of_irs = arena_push_zero_type(arena, Type*, 3 * sources->ast_count);
+  sem.types = pool(arena, Type, 3 * sources->ast_count);
 
-  sem.elements = arena_push_type(arena, I32, 3 * sources.ast_count);
+  sem.elements = arena_push_type(arena, I32, 3 * sources->ast_count);
 
-  fa_init(sem.perm_arena, sem.foreign_funs, sources.ast_count);
+  fa_init(sem.perm_arena, sem.foreign_funs, sources->ast_count);
   fa_add(sem.foreign_funs, 0);
 
-  sem.type_set      = hash_set_init(arena, sources.ast_count);
-  sem.type_type_set = hash_set_init(arena, sources.ast_count);
-  sem.record_set    = hash_set_init(arena, sources.ast_count);
-  sem.scalar_set    = hash_set_init(arena, sources.ast_count);
-  sem.pointer_set   = hash_set_init(arena, sources.ast_count);
-  sem.array_set     = hash_set_init(arena, sources.ast_count);
-  sem.span_set      = hash_set_init(arena, sources.ast_count);
-  sem.function_set  = hash_set_init(arena, sources.ast_count);
-  sem.join_set      = hash_set_init(arena, sources.ast_count);
+  sem.type_set      = hash_set_init(arena, sources->ast_count);
+  sem.type_type_set = hash_set_init(arena, sources->ast_count);
+  sem.record_set    = hash_set_init(arena, sources->ast_count);
+  sem.scalar_set    = hash_set_init(arena, sources->ast_count);
+  sem.pointer_set   = hash_set_init(arena, sources->ast_count);
+  sem.array_set     = hash_set_init(arena, sources->ast_count);
+  sem.span_set      = hash_set_init(arena, sources->ast_count);
+  sem.function_set  = hash_set_init(arena, sources->ast_count);
+  sem.join_set      = hash_set_init(arena, sources->ast_count);
 
   sem.type_none = &new(sem.types);
   sem.type_none->kind = Type_Kind_none;
@@ -6628,8 +6678,8 @@ Fun_Pool sem_ast_root(Sources sources, Arena* arena, Ast* ast) {
   sem.fatal_ready = true;
   sem.fatal_ready   = true;
 
-  for (I32 i = 0; i < sources.pool.length; i++) {
-    Source* source = &sources.pool.base[i];
+  for (I32 i = 0; i < sources->pool.length; i++) {
+    Source* source = &sources->pool.base[i];
     if (source->ast) {
       Var* var = sem_var_new();
       var->state = Var_State_unresolved;
@@ -6639,8 +6689,8 @@ Fun_Pool sem_ast_root(Sources sources, Arena* arena, Ast* ast) {
     }
   }
 
-  for (I32 i = 0; i < sources.pool.length; i++) {
-    Source* source = &sources.pool.base[i];
+  for (I32 i = 0; i < sources->pool.length; i++) {
+    Source* source = &sources->pool.base[i];
     if (source->ast) {
       sem_scope_enter(source->ast->binary.lhs);
       sem_fun_temp();
@@ -6686,7 +6736,7 @@ void _test_ir(Cstr source_data, Cstr expected, Cstr file_name, I32 line) {
   Ast*   ast   = parse_tokens(&sources, tokens);
   Arena* arena = arena_init(KB(1) * sources.ast_count);
 
-  Fun_Pool funs = sem_ast_root(sources, arena, ast);
+  Fun_Pool funs = sem_ast_root(&sources, arena, ast);
   {
     Cstr result = cstr_from_funs(arena, funs);
     test_at_source(result, expected, file_name, line, source_data);
@@ -6752,7 +6802,7 @@ void _test_sem(Cstr source_data, Cstr expected, Cstr file_name, I32 line) {
   Ast*      ast       = parse_tokens(&sources, tokens);
   Arena*    arena     = arena_init(KB(2) * sources.ast_count);
 
-  Fun_Pool funs = sem_ast_root(sources, arena, ast);
+  Fun_Pool funs = sem_ast_root(&sources, arena, ast);
   {
     Cstr result = cstr_from_funs(arena, funs);
     test_at_source(result, expected, file_name, line, source_data);

@@ -13,7 +13,7 @@ I32 irid_run_path(Cstr path) {
   // profile_stage_begin("init arena");
   profile_stage_begin("irgen");
   Arena* arena = arena_init(KB(2) * sources.ast_count);
-  Fun_Pool funs = sem_ast_root(sources, arena, ast);
+  Fun_Pool funs = sem_ast_root(&sources, arena, ast);
 
   if (diags_has_errors(&sources.diags)) {
     fputs(diag_render_all(arena, &sources.diags, false), stdout);
@@ -59,7 +59,7 @@ I32 irid_sem_path(Cstr path) {
   Tokens   tokens  = lex_source(source, &sources.diags);
   Ast*     ast     = parse_tokens(&sources, tokens);
   Arena*   arena   = arena_init(KB(2) * sources.ast_count);
-  Fun_Pool funs    = sem_ast_root(sources, arena, ast);
+  Fun_Pool funs    = sem_ast_root(&sources, arena, ast);
 
   if (diags_has_errors(&sources.diags)) {
     fputs(diag_render_all(arena, &sources.diags, false), stdout);
