@@ -3695,7 +3695,7 @@ void sem_cell_at_block_init(Block* block, Cell* cell) {
   if (cell->global) {
     I32 length = sem.block_length_max;
     if (!cell->block_types) {
-      cell->block_types  = arena_push_zero_type(sem.perm_arena, Type*, length);
+      cell->block_types = arena_push_zero_type(sem.perm_arena, Type*, length);
       cell->current_fun = sem.current_fun;
     }
     else if (cell->current_fun != sem.current_fun) {
@@ -3705,7 +3705,7 @@ void sem_cell_at_block_init(Block* block, Cell* cell) {
   }
   else if (!cell->block_types) {
     I32 length = sem.current_fun->blocks->length;
-    cell->block_types  = arena_push_zero_type(sem.perm_arena, Type*, length);
+    cell->block_types = arena_push_zero_type(sem.perm_arena, Type*, length);
     cell->current_fun = sem.current_fun;
   }
 }
@@ -3764,10 +3764,15 @@ void sem_type_of_ir_narrow(Sem_Tasks* tasks, Ir* ir, Type* new_type) {
   }
   if (ir->kind == Ir_Kind_load) {
     Type* ptr_type = type_of_ir(ir->unary);
-    Pointer* ptr = ptr_type->pointer;
-    if (ptr->set.len == 1) {
-      Cell* cell = ptr->set.list[0];
-      sem_narrow_cell(tasks, cell, new_type);
+    if (ptr_type->kind == Type_Kind_ptr) {
+      Pointer* ptr = ptr_type->pointer;
+      if (ptr->set.len == 1) {
+        Cell* cell = ptr->set.list[0];
+        sem_narrow_cell(tasks, cell, new_type);
+      }
+    }
+    else if (ptr_type->kind == Type_Kind_var) {
+      sem_narrow_cell(tasks, ptr_type->var->cell, new_type);
     }
   }
 }
@@ -4068,13 +4073,16 @@ Type* type_of_cell(Block* block, Cell* cell, Type* declared) {
     if (type) return type;
   }
 
-  Type* type = sem.type_none;
+  Type* result = 0;
 
   if (block->is_loop_head) {
     if (declared) {
-      type = declared;
+      result = declared;
     }
-    sem_cell_at_block_put(block, cell, type);
+    else {
+      result = sem.type_none;
+    }
+    sem_cell_at_block_put(block, cell, result);
 
     for (I32 i = 0; i < block->preds.length; i++) {
       Block* pred = block->preds.base[i];
@@ -4082,50 +4090,52 @@ Type* type_of_cell(Block* block, Cell* cell, Type* declared) {
         if (pred->state == Block_State_reachable || block->state < Block_State_reachable) {
           Type* pred_type = type_of_cell(pred, cell, declared);
           if (pred_type == sem.type_undef) {
-            type = sem.type_undef;
+            result = sem.type_undef;
             break;
           }
         }
       }
     }
-
-    sem_cell_at_block_put(block, cell, type);
-    return type;
   }
-
-  sem_cell_at_block_put(block, cell, type);
-
-  for (I32 i = 0; i < block->preds.length; i++) {
-    Block* pred = block->preds.base[i];
-    if (pred->state == Block_State_reachable || block->state < Block_State_reachable) {
-      if (pred->kind == Block_Kind_branch) {
-        void* temp_arena_mark = arena_mark(sem.temp_arena);
-        Sem_Tasks tasks = {};
-        tasks.block = pred;
-        tasks.cell = cell;
-        tasks.type = type_of_cell(pred, cell, declared);
-        if (pred->branch.nez.to_block == block) {
-          sem_narrow_nez_ir(&tasks, pred->branch.cond);
+  else if (block->preds.length > 0) {
+    sem_cell_at_block_put(block, cell, sem.type_none);
+    Type* type = sem.type_none;
+    for (I32 i = 0; i < block->preds.length; i++) {
+      Block* pred = block->preds.base[i];
+      if (pred->state == Block_State_reachable || block->state < Block_State_reachable) {
+        if (pred->kind == Block_Kind_branch) {
+          void* temp_arena_mark = arena_mark(sem.temp_arena);
+          Sem_Tasks tasks = {};
+          tasks.block = pred;
+          tasks.cell = cell;
+          tasks.type = type_of_cell(pred, cell, declared);
+          if (pred->branch.nez.to_block == block) {
+            sem_narrow_nez_ir(&tasks, pred->branch.cond);
+            Type* pred_type = type_of_cell(pred, cell, declared);
+            type = type_join(type, pred_type);
+            sem_unnarrow(&tasks);
+          }
+          else if (pred->branch.eqz.to_block == block) {
+            sem_narrow_eqz_ir(&tasks, pred->branch.cond);
+            Type* pred_type = type_of_cell(pred, cell, declared);
+            type = type_join(type, pred_type);
+            sem_unnarrow(&tasks);
+          }
+          arena_release_mark(sem.temp_arena, temp_arena_mark);
+        }
+        else if (pred->kind == Block_Kind_jump) {
           Type* pred_type = type_of_cell(pred, cell, declared);
           type = type_join(type, pred_type);
-          sem_unnarrow(&tasks);
         }
-        else if (pred->branch.eqz.to_block == block) {
-          sem_narrow_eqz_ir(&tasks, pred->branch.cond);
-          Type* pred_type = type_of_cell(pred, cell, declared);
-          type = type_join(type, pred_type);
-          sem_unnarrow(&tasks);
-        }
-        arena_release_mark(sem.temp_arena, temp_arena_mark);
-      }
-      else if (pred->kind == Block_Kind_jump) {
-        Type* pred_type = type_of_cell(pred, cell, declared);
-        type = type_join(type, pred_type);
       }
     }
+    result = type;
   }
-  sem_cell_at_block_put(block, cell, type);
-  return type;
+  else {
+    result = declared;
+  }
+  sem_cell_at_block_put(block, cell, result);
+  return result;
 }
 
 Type* type_of_cell_defined(Block* block, Cell* cell, Type* declared, Loc loc) {
@@ -4169,9 +4179,6 @@ Type* type_of_cell_defined(Block* block, Cell* cell, Type* declared, Loc loc) {
     }
   }
   else {
-    if (sem.current_fun->name == str_from_cstr("draw")) {
-      printf("hel\n");
-    }
     result = type_of_cell(block, cell, declared);
     if (result == sem.type_undef) {
       Str* name = sem.str_anon; // TODO:
@@ -4763,6 +4770,7 @@ void sem_ir(Block* block, Ir* ir) {
       }
     }
     else {
+      assert(0);
       sem_error_binary_operand(ir, "-");
     }
   } break;
@@ -5299,7 +5307,6 @@ void sem_ir(Block* block, Ir* ir) {
     }
     else if (ir->unary->kind == Ir_Kind_typeof_load) {
       Type* ptr_type = type_of_ir(ir->unary->unary);
-      assert(ptr_type->kind == Type_Kind_ptr);
       result = ptr_type;
     }
     else {
