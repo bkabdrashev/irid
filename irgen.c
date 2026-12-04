@@ -406,6 +406,9 @@ struct Pointer {
   Hash_Set set;
 };
 
+typedef struct Void_Pair Void_Pair;
+struct Void_Pair { void* one; void* two; };
+
 typedef struct Pointer_Pair Pointer_Pair;
 struct Pointer_Pair { Pointer* one; Pointer* two; };
 
@@ -1938,19 +1941,19 @@ B8 pointer_is_single_cell(Pointer* ptr) {
 
 typedef struct Subtype_Visited Subtype_Visited;
 struct Subtype_Visited {
-  I32 length;
-  Pointer_Pair* base;
+  I32   length;
+  Void_Pair* base;
 };
 
-B8 subtype_visited_contains(Subtype_Visited* v, Pointer* one, Pointer* two) {
+B8 subtype_visited_contains(Subtype_Visited* v, void* one, void* two) {
   for (I32 i = 0; i < v->length; i++) {
     if (v->base[i].one == one && v->base[i].two == two) return true;
   }
   return false;
 }
 
-void subtype_visited_push(Subtype_Visited* v, Pointer* one, Pointer* two) {
-  arena_extend(sem.temp_arena, v->base, (v->length + 1) * sizeof(Pointer_Pair));
+void subtype_visited_push(Subtype_Visited* v, void* one, void* two) {
+  arena_extend(sem.temp_arena, v->base, (v->length + 1) * sizeof(Void_Pair));
   v->base[v->length].one = one;
   v->base[v->length].two = two;
   v->length++;
@@ -2075,7 +2078,7 @@ B8 type_is_same_rec(Type* one, Type* two, Subtype_Visited* visited) {
 
 B8 type_is_same(Type* one, Type* two) {
   Subtype_Visited visited = {0};
-  visited.base = arena_push(sem.temp_arena, sizeof(Pointer_Pair));
+  visited.base = arena_push(sem.temp_arena, sizeof(Void_Pair));
   B8 result = type_is_same_rec(one, two, &visited);
   arena_release_mark(sem.temp_arena, visited.base);
   return result;
@@ -2209,6 +2212,48 @@ B8 type_is_subtype_rec(Type* one, Type* two, Subtype_Visited* visited) {
       result = false;
     }
   }
+  else if (one->kind == Type_Kind_ptr && two->kind == Type_Kind_var) {
+    if (subtype_visited_contains(visited, one->pointer, two->var)) {
+      result = true;
+    }
+    else {
+      subtype_visited_push(visited, one->pointer, two->var);
+      if (one->pointer->set.len > 0) {
+        result = hash_set_exists(&one->pointer->set, two->var->cell);
+      }
+      else {
+        result = true;
+      }
+      Type* one_declared = one->pointer->declared;
+      Type* two_declared = sem_declare_resolve(two->var);
+      if (one_declared && two_declared) {
+        if (!type_is_subtype_rec(one_declared, two_declared, visited)) {
+          result = false;
+        }
+      }
+    }
+  }
+  else if (one->kind == Type_Kind_var && two->kind == Type_Kind_ptr) {
+    if (subtype_visited_contains(visited, one->var, two->pointer)) {
+      result = true;
+    }
+    else {
+      subtype_visited_push(visited, one->var, two->pointer);
+      if (one->pointer->set.len > 0) {
+        result = hash_set_exists(&two->pointer->set, one->var->cell);
+      }
+      else {
+        result = true;
+      }
+      Type* one_declared = sem_declare_resolve(one->var);
+      Type* two_declared = two->pointer->declared;
+      if (one_declared && two_declared) {
+        if (!type_is_subtype_rec(one_declared, two_declared, visited)) {
+          result = false;
+        }
+      }
+    }
+  }
   else {
     result = false;
   }
@@ -2312,7 +2357,7 @@ B8 type_is_const(Type* type) {
 
 B8 type_is_subtype(Block* block, Type* one, Type* two) {
   Subtype_Visited visited = {0};
-  visited.base = arena_push(sem.temp_arena, sizeof(Pointer_Pair));
+  visited.base = arena_push(sem.temp_arena, sizeof(Void_Pair));
   B8 result = type_is_subtype_rec(one, two, &visited);
   arena_release_mark(sem.temp_arena, visited.base);
   return result;
@@ -4279,6 +4324,10 @@ Type* type_auto_cast(Block* block, Ir** ir, Type* from, Type* to) {
     if (from->kind == Type_Kind_array) {
       Type* declared = from->array->of_type;
       result = type_pointer_to(declared);
+    }
+    else if (from->kind == Type_Kind_var) {
+      Type* declared = sem_declare_resolve(from->var);
+      result = type_pointer_cell(from->var->cell, declared);
     }
     else {
       sem_error_type_mismatch(sem.current_ir->loc, to, from);
