@@ -3159,37 +3159,55 @@ Field sem_get_field_by_name(Block* block, Ir* ir, Cell* cell, Type* declared, St
     if (type_cell == sem.type_undef) {
       join = declared->join;
     }
-    Type* type_joined = sem.type_none;
+    Type* first_element   = 0;
     B8    is_size_defined = false;
-    I32   bits_size = -1;
+    I32   bits_size       = -1;
     Relations relations = {};
-              relations.base   = arena_push_type(sem.perm_arena, Relation, join->records.len);
+              relations.base   = 0;
               relations.length = 0;
               relations.cell   = cell;
-    result.type = sem.type_none;
-    Type* first_element = 0;
-    for (I32 i = 0; i < join->records.len; i++) {
-      Type* element = join->records.list[i];
-      Record* record = element->record;
-      result.pos = hash_map_get_i32(record->position_from_name, name);
-      if (result.pos < 0) {
-        sem_error_name_type(Diag_Code_join_field_missing, sem.current_ir->loc, name, element);
-      }
-      if (result.offset < 0) {
-        result.offset = record->offsets[result.pos];
-        result.type   = type_join(result.type, record->types[result.pos]);
-        bits_size     = result.type->bits_size;
-        first_element = element;
-        is_size_defined |= has_flag(result.type->flag, Type_Flag_size_defined);
-        Relation relation = { .lhs = result.type, .rhs = element };
-        add(cell->relations, relation);
-        result.type = type_join(type_joined, result.type);
-      }
-      else if (result.offset != record->offsets[result.pos]) {
-        sem_error_name(Diag_Code_join_field_mismatch, sem.current_ir->loc, name);
-      }
-      else if (bits_size != record->types[result.pos]->bits_size) {
-        sem_error_name(Diag_Code_join_field_mismatch, sem.current_ir->loc, name);
+    if (type_cell->kind == Type_Kind_record) {
+      relations.base = arena_push_type(sem.perm_arena, Relation, 1);
+      first_element = type_cell;
+      Record* record = type_cell->record;
+      result.offset = record->offsets[result.pos];
+      result.type   = record->types[result.pos];
+      bits_size     = result.type->bits_size;
+      is_size_defined |= has_flag(result.type->flag, Type_Flag_size_defined);
+      Relation relation = { .lhs = record->types[result.pos], .rhs = type_cell };
+      add(relations, relation);
+    }
+    else {
+      relations.base = arena_push_type(sem.perm_arena, Relation, join->records.len);
+      result.type = sem.type_none;
+      for (I32 i = 0; i < join->records.len; i++) {
+        Type* element = join->records.list[i];
+        Record* record = element->record;
+        result.pos = hash_map_get_i32(record->position_from_name, name);
+        if (result.pos < 0) {
+          sem_error_name_type(Diag_Code_join_field_missing, sem.current_ir->loc, name, element);
+        }
+        if (result.offset < 0) {
+          result.offset = record->offsets[result.pos];
+          result.type   = record->types[result.pos];
+          bits_size     = result.type->bits_size;
+          first_element = element;
+          is_size_defined |= has_flag(result.type->flag, Type_Flag_size_defined);
+          Relation relation = { .lhs = record->types[result.pos], .rhs = element };
+          add(relations, relation);
+        }
+        else if (result.offset != record->offsets[result.pos]) {
+          sem_error_name(Diag_Code_join_field_mismatch, sem.current_ir->loc, name);
+        }
+        else if (bits_size != record->types[result.pos]->bits_size) {
+          sem_error_name(Diag_Code_join_field_mismatch, sem.current_ir->loc, name);
+        }
+        else {
+          result.type = type_join(result.type, record->types[result.pos]);
+          is_size_defined |= has_flag(result.type->flag, Type_Flag_size_defined);
+          Relation relation = { .lhs = record->types[result.pos], .rhs = element };
+          add(relations, relation);
+        }
       }
     }
 
@@ -3198,15 +3216,15 @@ Field sem_get_field_by_name(Block* block, Ir* ir, Cell* cell, Type* declared, St
     }
     else {
       sem_element_of_join_put(ir, first_element);
-      Cell* cell_new = sem_cell_find(cell->cells, result.offset);
-            cell_new->relations = relations;
+      Cell* cell_field = sem_cell_find(cell->cells, result.offset);
+            cell_field->relations = relations;
       if (is_size_defined) {
-        type_joined = type_size_defined(bits_size, type_joined);
+        result.type = type_size_defined(bits_size, result.type);
       }
       if (type_cell == sem.type_undef) {
-        sem_cell_not_assigned(block, cell_new);
+        sem_cell_not_assigned(block, cell_field);
       }
-      result.cell = cell_new;
+      result.cell = cell_field;
     }
   }
   else if (declared->kind == Type_Kind_array) {
