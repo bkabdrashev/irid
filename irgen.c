@@ -3170,6 +3170,10 @@ Field sem_get_field_by_name(Block* block, Ir* ir, Cell* cell, Type* declared, St
       relations.base = arena_push_type(sem.perm_arena, Relation, 1);
       first_element = type_cell;
       Record* record = type_cell->record;
+      result.pos = hash_map_get_i32(record->position_from_name, name);
+      if (result.pos < 0) {
+        sem_error_name_type(Diag_Code_join_field_missing, sem.current_ir->loc, name, type_cell);
+      }
       result.offset = record->offsets[result.pos];
       result.type   = record->types[result.pos];
       bits_size     = result.type->bits_size;
