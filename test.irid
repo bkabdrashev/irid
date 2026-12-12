@@ -1,6 +1,10 @@
 I32_MAX :  2147483647
 I32_MIN : -2147483647 - 1
 I32 : #type 32'#bits(I32_MIN..I32_MAX)
+F32 : #type #float(8; 23)
 
-a:=(x:I32 1; y: I32 2) \ (x:I32 2; z: I32 3)
-if a.x == 1 do a.x + a.y else a.x + a.z
+a := (x:I32 1; y: I32 10) \ (x:I32 2; z: I32 20) \ (x:I32 3; w: I32 30)
+if a.x == 1
+  a.x + a.y
+else
+  a.x

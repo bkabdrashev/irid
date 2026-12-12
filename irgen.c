@@ -3191,7 +3191,7 @@ Field sem_get_field_by_name(Block* block, Ir* ir, Cell* cell, Type* declared, St
         if (result.pos < 0) {
           sem_error_name_type(Diag_Code_join_field_missing, sem.current_ir->loc, name, element);
         }
-        if (result.offset < 0) {
+        else if (result.offset < 0) {
           result.offset = record->offsets[result.pos];
           result.type   = record->types[result.pos];
           bits_size     = result.type->bits_size;
@@ -3221,7 +3221,9 @@ Field sem_get_field_by_name(Block* block, Ir* ir, Cell* cell, Type* declared, St
     else {
       sem_element_of_join_put(ir, first_element);
       Cell* cell_field = sem_cell_find(cell->cells, result.offset);
-            cell_field->relations = relations;
+      if (!cell_field->relations.cell) {
+        cell_field->relations = relations;
+      }
       if (is_size_defined) {
         result.type = type_size_defined(bits_size, result.type);
       }
