@@ -1,4 +1,4 @@
-typedef enum {
+typedef enum Ast_Flag {
   Ast_Flag_none   = 0,
   Ast_Flag_unary  = 1 << 8,
   Ast_Flag_binary = 1 << 9,
@@ -110,11 +110,11 @@ struct Ast_Scope {
 struct Ast {
   Ast_Kind kind;
   Loc      loc;
-  union {
+  union Ast_Data {
     Source*   source;
     Ast*      unary;
     Ast_List* list;
-    struct {
+    struct Ast_Binary {
       Ast* lhs;
       Ast* rhs;
     } binary;

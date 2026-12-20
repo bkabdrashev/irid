@@ -182,7 +182,7 @@ struct Var {
 
 struct Ir {
   Ir_Kind kind;
-  union {
+  union Ir_Data {
     I64     i64;
     F64     f64;
     Str*    str;
@@ -303,7 +303,7 @@ struct Block {
   Irs* sem_irs;
   // Hash_Map out_var_types;
   // Hash_Map assigned;
-  union {
+  union Block_Data {
     Jump   jump;
     Branch branch;
   };
@@ -494,7 +494,7 @@ struct Type {
   Type_Flag flag;
   I16 bits_align;
   I16 bits_size;
-  union {
+  union Type_Data {
     U64       value;
     Type*     type;
     Pointer*  pointer;
@@ -616,7 +616,7 @@ struct Sem {
 
   Str*  str_ptr;
   Str*  str_c;
-  struct {
+  struct Sem_Builtin {
     Type* len;
   } builtin;
 

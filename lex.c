@@ -1,24 +1,27 @@
-typedef enum {
+typedef enum Token_Flag {
   Token_Flag_wasnewline  = 1 << 0,
   Token_Flag_willnewline = 1 << 1,
   Token_Flag_wasspace    = 1 << 2,
   Token_Flag_willspace   = 1 << 3,
 } Token_Flag;
 
-typedef struct {
+typedef struct Token Token;
+struct Token {
   Token_Kind kind;
   Token_Flag flag;
   I16 indent;
   Loc loc;
-} Token;
+};
 
-typedef struct {
+typedef struct Tokens Tokens;
+struct Tokens {
   Source* source;
   Token* base;
   Umi    length;
-} Tokens;
+};
 
-typedef struct {
+typedef struct Lexer Lexer;
+struct Lexer {
   Cstr    stream;
   Cstr    end;
   Source* source;
@@ -26,7 +29,7 @@ typedef struct {
   B8      wasnewline;
   B8      wasspace;
   I16     indent;
-} Lexer;
+};
 
 Str_View token_str(Token token) {
   Str_View str_view = str_view_from_loc(token.loc);

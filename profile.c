@@ -13,7 +13,8 @@
 
 #define PROFILE_MAX_STAGES 32
 
-typedef struct {
+typedef struct Profile_Stage Profile_Stage;
+struct Profile_Stage {
   const char* name;
   uint64_t    time_start_ns;
   uint64_t    time_ns;
@@ -22,7 +23,7 @@ typedef struct {
   uint64_t    live_start;
   uint64_t    live_end;
   uint64_t    live_peak;
-} Profile_Stage;
+};
 
 static Profile_Stage profile_stages[PROFILE_MAX_STAGES];
 static int32_t       profile_stage_count;

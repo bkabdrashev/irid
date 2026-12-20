@@ -292,13 +292,14 @@ Umi align_up(Umi val, Umi alignment) {
   #define ASAN_UNPOISON(addr, size) ((void)0)
 #endif
 
-typedef struct {
+typedef struct Arena Arena;
+struct Arena {
   C8* base;
   C8* top;
   Umi   capacity;
   Umi   total;
   I8    alignment;
-} Arena;
+};
 
 Umi arena_alloc_size(Umi capacity) {
 #if __has_feature(address_sanitizer) || defined(__SANITIZE_ADDRESS__)

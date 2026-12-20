@@ -63,12 +63,12 @@ union Diag_Data {
   Cstr text;
   Type* type;
   U32  unknown_char;
-  struct { Token_Kind expected; Token_Kind found; B8 end_of_line; } expected;
-  struct { Token_Kind open; Token_Kind close; }      delimiter;
-  struct { I32  digit;    I32  base; }               invalid_digit;
-  struct { Type* expected; Type* found; }            types;
-  struct { Cstr op;       Type* type; }              operand;
-  struct { Str* name;     Type* type; }              missing;
+  struct Diag_Expected { Token_Kind expected; Token_Kind found; B8 end_of_line; } expected;
+  struct Diag_Delimiter { Token_Kind open; Token_Kind close; }                   delimiter;
+  struct Diag_Invalid_Digit { I32 digit; I32 base; }                            invalid_digit;
+  struct Diag_Types { Type* expected; Type* found; }                             types;
+  struct Diag_Operand { Cstr op; Type* type; }                                   operand;
+  struct Diag_Missing { Str* name; Type* type; }                                 missing;
 };
 
 typedef struct Diag Diag;
@@ -91,14 +91,15 @@ struct Diag {
 
 #define DIAG_ERROR_LIMIT 50
 
-typedef struct {
+typedef struct Diags Diags;
+struct Diags {
   Diag* base;
   I32   length;
   I32   cap;
   I32   error_count;
   I32   warning_count;
   B8    limit_hit;
-} Diags;
+};
 
 typedef struct Sources Sources;
 struct Sources {
