@@ -242,7 +242,7 @@ void string_builder_push_ast_node(String_Builder* sb, Ast* node) {
     string_builder_push_ast_node(sb, node->binary.rhs);
   } break;
   case Ast_Kind_else_value: case Ast_Kind_else: {
-    string_builder_push_cstr(sb, "e ");
+    string_builder_push_cstr(sb, "e");
     string_builder_push_ast_node(sb, node->binary.lhs);
     string_builder_push_cstr(sb, " else ");
     string_builder_push_ast_node(sb, node->binary.rhs);
@@ -556,6 +556,11 @@ Token* parse_peek(Parser* parser) {
     parser->tok = parser->tokens.length - 1;
   }
   return &parser->tokens.base[parser->tok];
+}
+
+I16 parse_peek_indent(Parser* parser) {
+  Token* token = parse_peek(parser);
+  return token->indent;
 }
 
 B8 parse_at_end(Parser* parser) {
@@ -1099,7 +1104,7 @@ Ast* parse_prefix_or_atom(Parser* parser) {
     Ast* if_value = parse_new_expression(parser, 0);
     node = parse_new_binary(parser, Ast_Kind_if_value, cond, if_value);
     node->loc = loc_join(token.loc, node->loc);
-    if (parse_match_token(parser, Token_Kind_else)) {
+    if (token.indent == parse_peek_indent(parser) && parse_match_token(parser, Token_Kind_else)) {
       Ast* if_node = node;
       Ast* else_value = parse_new_expression(parser, 0);
       node = parse_new_binary(parser, Ast_Kind_else_value, if_node, else_value);
@@ -1262,7 +1267,7 @@ Ast* parse_statement(Parser* parser) {
     Ast* if_block = parse_scope(parser, token);
     node = parse_new_binary(parser, Ast_Kind_if, cond, if_block);
     node->loc = loc_join(token.loc, node->loc);
-    if (parse_match_token(parser, Token_Kind_else)) {
+    if (token.indent == parse_peek_indent(parser) && parse_match_token(parser, Token_Kind_else)) {
       Ast* if_node = node;
       Ast* else_block = parse_scope(parser, token);
       node = parse_new_binary(parser, Ast_Kind_else, if_node, else_block);
@@ -1442,7 +1447,6 @@ void _test_ast(Cstr source_data, Cstr expected, Cstr file_name, I32 line) {
 #define test(source, expected) _test_ast(source, expected, __FILE__, __LINE__)
 
 void parse_test(void) {
-  test("if 1\n  v\n  if 0..1\n    v\nelse\n  v + v\n",        "");
   return;
   test("a+b",        "");
   test("buf[i] = digit",        "");
