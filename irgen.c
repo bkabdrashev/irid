@@ -6349,6 +6349,7 @@ Ir* sem_ast(Ast* ast) {
     Ast* cond = ast->binary.lhs->binary.lhs;
     Ast* then_node = ast->binary.lhs->binary.rhs;
     Ast* else_node = ast->binary.rhs;
+    Block* top_block = sem_block_top();
     Ir* cond_ir = sem_ast(cond);
     Block* branch_from_block = sem_block_branch(cond_ir);
     Block* nez_block = sem_block_new();
@@ -6356,6 +6357,8 @@ Ir* sem_ast(Ast* ast) {
     sem_ast(then_node);
     Block* jump_from_nez = sem_block_jump();
     Block* eqz_block = sem_block_new();
+    printf("branch:    b%li\n", branch_from_block - sem.blocks.base);
+    printf("eqz_block: b%li\n", eqz_block - sem.blocks.base);
     sem_block_link_jump_to_block(&branch_from_block->branch.eqz, eqz_block);
     sem_ast(else_node);
     Block* jump_from_eqz = sem_block_jump();

@@ -3,7 +3,42 @@ I32_MIN : -2147483647 - 1
 I32 : #type 32'#bits(I32_MIN..I32_MAX)
 F32 : #type #float(8; 23)
 
-a := (x:I32 1; y: I32 10) \ (x:I32 2; y: I32 20) \ (x:I32 3; w: I32 30)
-if a.x == 1..2
-  a.y
-  a.x
+a := (x:I32 1; y: I32 10) \ (x:I32 1; y: I32 11) \ (x:I32 3; w: I32 30)
+/*
+
+a.x == 1 => (x: 1; y: 10) \ (x: 1; y: 11)
+  a.y == 10 => (x:1; y: 10)
+  a.y == 20 => (x:1; y: 11)
+
+a.x == 3 => (x:I32 3; w:I32 30)
+
+a = {
+b1:  record(x: 1, y: 10) \ record(x: 1, y: 11) \ record(x: 3, w: 30),
+b8:  record(x: 1, y: 10) \ record(x: 1, y: 11),
+b9:  record(x: 1, y: 10),
+b10: record(x: 1, y: 11),
+b11: record(x: 1, y: 10) \ record(x: 1, y: 11),
+}
+
+*/
+// b1:
+if a.x == 1
+// b8:
+  if a.y == 10
+  // b9:
+    a.y
+  // b10:
+  123
+else
+  // b11:
+  a.w
+  // b12:
+
+// v: I32 = 0..2
+// if v == 1 do
+//   v
+//   if 0..1 do
+//     v
+//   v
+// else
+//   v + v

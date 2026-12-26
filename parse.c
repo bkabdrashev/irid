@@ -242,6 +242,7 @@ void string_builder_push_ast_node(String_Builder* sb, Ast* node) {
     string_builder_push_ast_node(sb, node->binary.rhs);
   } break;
   case Ast_Kind_else_value: case Ast_Kind_else: {
+    string_builder_push_cstr(sb, "e ");
     string_builder_push_ast_node(sb, node->binary.lhs);
     string_builder_push_cstr(sb, " else ");
     string_builder_push_ast_node(sb, node->binary.rhs);
@@ -1441,6 +1442,7 @@ void _test_ast(Cstr source_data, Cstr expected, Cstr file_name, I32 line) {
 #define test(source, expected) _test_ast(source, expected, __FILE__, __LINE__)
 
 void parse_test(void) {
+  test("if 1\n  v\n  if 0..1\n    v\nelse\n  v + v\n",        "");
   return;
   test("a+b",        "");
   test("buf[i] = digit",        "");
