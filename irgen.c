@@ -140,12 +140,12 @@ struct Relations {
 
 typedef struct Cells Cells;
 struct Cell {
-  I32    offset;
-  B8     global;
-  Type** block_types;
-  Fun*   current_fun;
-  Relations relations;
-  Cells* cells;
+  I32         offset;
+  B8          global;
+  Type**      block_types;
+  Relations** block_relations;
+  Fun*        current_fun;
+  Cells*      cells;
 };
 
 struct Cells {
@@ -3113,8 +3113,9 @@ Cell* sem_cell_get_or_add(Cells* cells, I32 offset) {
     cells->base[i] = cells->base[i-1];
     i--;
   }
-  cells->base[i].offset      = offset;
-  cells->base[i].block_types = 0;
+  cells->base[i].offset           = offset;
+  cells->base[i].block_types      = 0;
+  cells->base[i].block_relations  = 0;
   cells->length++;
   return &cells->base[i];
 }
@@ -3139,6 +3140,8 @@ I64 sem_name_offset_combine(Str* name, I32 offset) {
 
 void sem_record_declare_fields(Cell* cell, Type* type);
 void sem_cell_not_assigned(Block* block, Cell* cell);
+void sem_cell_relations_at_block_put(Block* block, Cell* cell, Relations relations);
+Relations* sem_cell_relations_at_block(Block* block, Cell* cell);
 
 Field sem_get_field_by_name(Block* block, Ir* ir, Cell* cell, Type* declared, Str* name) {
   Field result = { .offset = -1, .name = name };
@@ -3155,9 +3158,9 @@ Field sem_get_field_by_name(Block* block, Ir* ir, Cell* cell, Type* declared, St
   }
   else if (declared->kind == Type_Kind_join_records) {
     Type* type_cell = type_of_cell(block, cell, declared);
-    Join* join = type_cell->join;
-    if (type_cell == sem.type_undef) {
-      join = declared->join;
+    Join* join = declared->join;
+    if (type_cell->kind == Type_Kind_join_records) {
+      join = type_cell->join;
     }
     Type* first_element   = 0;
     B8    is_size_defined = false;
@@ -3221,9 +3224,7 @@ Field sem_get_field_by_name(Block* block, Ir* ir, Cell* cell, Type* declared, St
     else {
       sem_element_of_join_put(ir, first_element);
       Cell* cell_field = sem_cell_find(cell->cells, result.offset);
-      if (!cell_field->relations.cell) {
-        cell_field->relations = relations;
-      }
+      sem_cell_relations_at_block_put(block, cell_field, relations);
       if (is_size_defined) {
         result.type = type_size_defined(bits_size, result.type);
       }
@@ -3764,17 +3765,20 @@ void sem_cell_at_block_init(Block* block, Cell* cell) {
   if (cell->global) {
     I32 length = sem.block_length_max;
     if (!cell->block_types) {
-      cell->block_types = arena_push_zero_type(sem.perm_arena, Type*, length);
+      cell->block_types      = arena_push_zero_type(sem.perm_arena, Type*, length);
+      cell->block_relations  = arena_push_zero_type(sem.perm_arena, Relations*, length);
       cell->current_fun = sem.current_fun;
     }
     else if (cell->current_fun != sem.current_fun) {
       memset_zero_type(cell->block_types, Type*, length);
+      memset_zero_type(cell->block_relations, Relations*, length);
       cell->current_fun = sem.current_fun;
     }
   }
   else if (!cell->block_types) {
     I32 length = sem.current_fun->blocks->length;
-    cell->block_types = arena_push_zero_type(sem.perm_arena, Type*, length);
+    cell->block_types     = arena_push_zero_type(sem.perm_arena, Type*, length);
+    cell->block_relations = arena_push_zero_type(sem.perm_arena, Relations*, length);
     cell->current_fun = sem.current_fun;
   }
 }
@@ -3787,6 +3791,18 @@ void sem_cell_at_block_put(Block* block, Cell* cell, Type* type) {
 Type* sem_cell_at_block(Block* block, Cell* cell) {
   sem_cell_at_block_init(block, cell);
   return cell->block_types[block->id];
+}
+
+void sem_cell_relations_at_block_put(Block* block, Cell* cell, Relations relations) {
+  sem_cell_at_block_init(block, cell);
+  Relations* copy = arena_push(sem.perm_arena, sizeof(Relations));
+  *copy = relations;
+  cell->block_relations[block->id] = copy;
+}
+
+Relations* sem_cell_relations_at_block(Block* block, Cell* cell) {
+  sem_cell_at_block_init(block, cell);
+  return cell->block_relations[block->id];
 }
 
 void sem_narrow_cell(Sem_Tasks* tasks, Cell* cell, Type* type);
@@ -3812,11 +3828,12 @@ void sem_narrow_cell(Sem_Tasks* tasks, Cell* cell, Type* type) {
     sem_cell_at_block_put(tasks->block, cell, type);
   }
 
-  if (cell->relations.cell) {
-    Cell* relative = cell->relations.cell;
+  Relations* relations = sem_cell_relations_at_block(tasks->block, cell);
+  if (relations) {
+    Cell* relative = relations->cell;
     Type* joined   = sem.type_none;
-    for (I32 i = 0; i < cell->relations.length; i++) {
-      Relation relation = cell->relations.base[i];
+    for (I32 i = 0; i < relations->length; i++) {
+      Relation relation = relations->base[i];
       Type* lhs = relation.lhs;
       Type* meet = type_meet(type, lhs);
       if (meet != sem.type_none) {
@@ -4480,12 +4497,13 @@ void type_of_cell_put(Block* block, Ir** ir, Cell* cell, Type* declared, Type* t
       }
     }
 
-    if (cell->relations.cell) {
-      Cell* relative = cell->relations.cell;
+    Relations* relations = sem_cell_relations_at_block(block, cell);
+    if (relations) {
+      Cell* relative = relations->cell;
       Join* new_join = arena_push(sem.perm_arena, sizeof(Join));
-            new_join->records = hash_set_init(sem.perm_arena, cell->relations.length);
-      for (I32 i = 0; i < cell->relations.length; i++) {
-        Relation relation = cell->relations.base[i];
+            new_join->records = hash_set_init(sem.perm_arena, relations->length);
+      for (I32 i = 0; i < relations->length; i++) {
+        Relation relation = relations->base[i];
         Type* lhs = relation.lhs;
         Type* meet = type_meet(type, lhs);
         if (meet != sem.type_none) {
