@@ -476,7 +476,6 @@ typedef enum Type_Kind {
   Type_Kind_type,
   Type_Kind_scalar,
   Type_Kind_ptr,
-  Type_Kind_var,
   Type_Kind_array,
   Type_Kind_span,
   Type_Kind_record,
@@ -1632,9 +1631,6 @@ void string_builder_push_type(String_Builder* sb, Type* type) {
   case Type_Kind_none:
     string_builder_push_cstr(sb, "none");
   break;
-  case Type_Kind_var:
-    string_builder_push_cstr(sb, "var");
-  break;
   case Type_Kind_undefined:
     string_builder_push_cstr(sb, "undef");
   break;
@@ -1969,9 +1965,6 @@ B8 type_is_same_rec(Type* one, Type* two, Subtype_Visited* visited) {
     case Type_Kind_none: {
       result = true;
     } break;
-    case Type_Kind_var: {
-      result = one->var == two->var;
-    } break;
     case Type_Kind_undefined: {
       result = false;
     } break;
@@ -2094,9 +2087,6 @@ B8 type_is_subtype_rec(Type* one, Type* two, Subtype_Visited* visited) {
     case Type_Kind_none: {
       result = true;
     } break;
-    case Type_Kind_var: {
-      result = one->var == two->var;
-    } break;
     case Type_Kind_undefined: {
       result = false;
     } break;
@@ -2212,48 +2202,6 @@ B8 type_is_subtype_rec(Type* one, Type* two, Subtype_Visited* visited) {
       result = false;
     }
   }
-  else if (one->kind == Type_Kind_ptr && two->kind == Type_Kind_var) {
-    if (subtype_visited_contains(visited, one->pointer, two->var)) {
-      result = true;
-    }
-    else {
-      subtype_visited_push(visited, one->pointer, two->var);
-      if (one->pointer->set.len > 0) {
-        result = hash_set_exists(&one->pointer->set, two->var->cell);
-      }
-      else {
-        result = true;
-      }
-      Type* one_declared = one->pointer->declared;
-      Type* two_declared = sem_declare_resolve(two->var);
-      if (one_declared && two_declared) {
-        if (!type_is_subtype_rec(one_declared, two_declared, visited)) {
-          result = false;
-        }
-      }
-    }
-  }
-  else if (one->kind == Type_Kind_var && two->kind == Type_Kind_ptr) {
-    if (subtype_visited_contains(visited, one->var, two->pointer)) {
-      result = true;
-    }
-    else {
-      subtype_visited_push(visited, one->var, two->pointer);
-      if (one->pointer->set.len > 0) {
-        result = hash_set_exists(&two->pointer->set, one->var->cell);
-      }
-      else {
-        result = true;
-      }
-      Type* one_declared = sem_declare_resolve(one->var);
-      Type* two_declared = two->pointer->declared;
-      if (one_declared && two_declared) {
-        if (!type_is_subtype_rec(one_declared, two_declared, visited)) {
-          result = false;
-        }
-      }
-    }
-  }
   else {
     result = false;
   }
@@ -2312,9 +2260,6 @@ B8 type_is_const(Type* type) {
   switch (type->kind) {
   case Type_Kind_none: {
     result = true;
-  } break;
-  case Type_Kind_var: {
-    result = false;
   } break;
   case Type_Kind_undefined: {
     result = false;
@@ -3364,14 +3309,6 @@ Type* type_meet(Type* one, Type* two) {
   else {
     switch (one->kind) {
     case Type_Kind_none: break;
-    case Type_Kind_var: {
-      if (one->var == two->var) {
-        result = one;
-      }
-      else {
-        result = sem.type_none;
-      }
-    } break;
     case Type_Kind_undefined: {
       result = sem.type_undef;
     } break;
@@ -3504,18 +3441,6 @@ Type* type_join(Type* one, Type* two) {
   else {
     sem_error_type_mismatch(sem.current_ir->loc, two, one);
   }
-  return result;
-}
-
-Type* type_var(Var* var) {
-  Type* result = sem.type_none;
-  Type* type = &new(sem.types);
-        type->kind         = Type_Kind_var;
-        type->bits_size    = 64;
-        type->bits_align   = 64;
-        type->flag         = Type_Flag_size_defined;
-        type->var          = var;
-  result = type_in_set(type);
   return result;
 }
 
@@ -3856,9 +3781,6 @@ void sem_type_of_ir_narrow(Sem_Tasks* tasks, Ir* ir, Type* new_type) {
         Cell* cell = ptr->set.list[0];
         sem_narrow_cell(tasks, cell, new_type);
       }
-    }
-    else if (ptr_type->kind == Type_Kind_var) {
-      sem_narrow_cell(tasks, ptr_type->var->cell, new_type);
     }
   }
 }
@@ -4366,10 +4288,6 @@ Type* type_auto_cast(Block* block, Ir** ir, Type* from, Type* to) {
       Type* declared = from->array->of_type;
       result = type_pointer_to(declared);
     }
-    else if (from->kind == Type_Kind_var) {
-      Type* declared = sem_declare_resolve(from->var);
-      result = type_pointer_cell(from->var->cell, declared);
-    }
     else {
       sem_error_type_mismatch(sem.current_ir->loc, to, from);
     }
@@ -4687,16 +4605,6 @@ Type* sem_name_offset(Block* block, Ir* ir) {
       }
     }
   }
-  else if (of_type->kind == Type_Kind_var) {
-    Var*  var      = of_type->var;
-    Type* declared = sem_declare_resolve(var);
-    Field field    = sem_get_field_by_name(block, ir, var->cell, declared, ir->name_offset.at);
-    Pointer* pointer = arena_push(sem.perm_arena, sizeof(Pointer));
-             pointer->declared = field.type;
-             pointer->set = hash_set_init(sem.perm_arena, 1);
-    hash_set_put(&pointer->set, field.cell);
-    result = type_pointer(pointer);
-  }
   else if (of_type->kind == Type_Kind_record) {
     Field field = type_record_get_by_name(of_type->record, ir->name_offset.at);
     if (field.pos < 0) {
@@ -4797,11 +4705,11 @@ void sem_ir(Block* block, Ir* ir) {
     result = type_array(str_array);
   } break;
   case Ir_Kind_arg: {
-    result = type_var(ir->var);
+    result = type_pointer_cell(ir->var->cell, ir->var->declared);
     type_of_cell_put(block, 0, ir->var->cell, ir->var->declared, ir->var->declared);
   } break;
   case Ir_Kind_var: {
-    result = type_var(ir->var);
+    result = type_pointer_cell(ir->var->cell, ir->var->declared);
     sem_cell_not_assigned(block, ir->var->cell);
   } break;
   case Ir_Kind_join: {
@@ -5206,26 +5114,6 @@ void sem_ir(Block* block, Ir* ir) {
         pointer->declared = declared_of_type;
         result = type_pointer(pointer);
       }
-      else if (of_type->kind == Type_Kind_var) {
-        Type* declared = sem_declare_resolve(of_type->var);
-        Type* declared_of_type;
-        if (declared->kind == Type_Kind_ptr) {
-          declared_of_type = declared->pointer->declared;
-        }
-        else if (declared->kind == Type_Kind_array) {
-          declared_of_type = declared->array->of_type;
-        }
-        else if (declared->kind == Type_Kind_span) {
-          declared_of_type = declared->span->of_type;
-        }
-        else {
-          sem_error_type(Diag_Code_invalid_field_base, ir->loc, declared);
-        }
-        Pointer* pointer = arena_push(sem.perm_arena, sizeof(Pointer));
-        pointer->set = hash_set_init(sem.perm_arena, 1);
-        pointer->declared = declared_of_type;
-        result = type_pointer(pointer);
-      }
       else if (of_type->kind == Type_Kind_array) {
         result = type_pointer_to(of_type->array->of_type);
       }
@@ -5268,22 +5156,6 @@ void sem_ir(Block* block, Ir* ir) {
         sem_error_operand(ir->loc, ".", of_type);
       }
     }
-    else if (of_type->kind == Type_Kind_var) {
-      Var* var = of_type->var;
-      Type* declared = sem_declare_resolve(var);
-      if (declared->kind != Type_Kind_record) {
-        sem_error_operand(ir->loc, ".", of_type);
-      }
-      else {
-        Pointer* pointer = arena_push(sem.perm_arena, sizeof(Pointer));
-                 pointer->set = hash_set_init(sem.perm_arena, 1);
-        Cell* cell = var->cell;
-        Cell* cell_field  = &cell->cells->base[at];
-        pointer->declared = declared->record->types[at];
-        hash_set_put(&pointer->set, cell_field);
-        result = type_pointer(pointer);
-      }
-    }
     else if (of_type->kind == Type_Kind_record) {
       if (at >= of_type->record->length) {
         sem_error_operand(ir->loc, ".", of_type);
@@ -5304,10 +5176,6 @@ void sem_ir(Block* block, Ir* ir) {
     if (ptr_type->kind == Type_Kind_ptr) {
       Pointer* ptr = ptr_type->pointer;
       result = ptr->declared;
-    }
-    else if (ptr_type->kind == Type_Kind_var) {
-      Var* var = ptr_type->var;
-      result = sem_declare_resolve(var);
     }
     else if (ptr_type->kind == Type_Kind_array) {
       if (ptr_type->array->length == 0) {
@@ -5336,11 +5204,6 @@ void sem_ir(Block* block, Ir* ir) {
       else {
         result = ptr_type->pointer->declared;
       }
-    }
-    else if (ptr_type->kind == Type_Kind_var) {
-      Var* var = ptr_type->var;
-      Type* declared = sem_declare_resolve(var);
-      result = type_of_cell_defined(block, var->cell, declared, ir->loc);
     }
     else if (ptr_type->kind == Type_Kind_array) {
       if (ptr_type->array->length == 0) {
@@ -5378,11 +5241,6 @@ void sem_ir(Block* block, Ir* ir) {
           sem_error_type_mismatch(sem.current_ir->loc, declared, rhs);
         }
       }
-    }
-    else if (lhs->kind == Type_Kind_var) {
-      Var* var = lhs->var;
-      Type* declared = sem_declare_resolve(var);
-      type_of_cell_put(block, &ir->binary.two, var->cell, declared, rhs);
     }
     else {
       assert(0);
