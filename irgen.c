@@ -1069,7 +1069,7 @@ Cstr cstr_from_funs(Arena* arena, Fun_Pool funs) {
   return result;
 }
 
-Type* sem_declare_resolve(Var* var);
+B8 sem_var_resolve(Var* var);
 Field type_record_get_by_name(Record* record, Str* name);
 Field type_record_get_by_position(Record* record, I32 pos);
 Type* type_of_cell(Block* block, Cell* cell, Type* declared);
@@ -1185,7 +1185,6 @@ Ir* sem_push_str(Str* str) {
 }
 
 Ir* sem_push_var(Var* var) {
-  var->loc = sem.ast_loc;
   Ir ir = { .kind = Ir_Kind_var, .var = var };
   Ir* ir_result = sem_push(ir);
   return ir_result;
@@ -1432,6 +1431,7 @@ void sem_scope_enter(Ast* ast) {
     }
     else {
       Var* var = sem_var_new();
+      var->loc = sym->loc;
       var->kind = Var_Kind_declared;
       var->state = Var_State_unresolved;
       var->name = str;
@@ -1474,6 +1474,7 @@ Fun* sem_fun_enter(void) {
     fa_extend(sem.temp_block_arena, fun->blocks, block);
   }
   Var* ret_var = sem_var_new();
+       ret_var->loc = sem.ast_loc;
   fun->ret_ir = sem_push_var(ret_var);
   fun->ret_ir->var->name = str_from_cstr("__ret");
   return fun;
@@ -1549,6 +1550,7 @@ void sem_assign(Ast* lhs, Ir* rhs) {
     else {
       Var* var = sem_var_new();
       var->name = str;
+      var->loc  = lhs->loc;
       sym = arena_push_zero(sem.perm_arena, sizeof(Sym));
       sym->kind = Sym_Kind_variable;
       sym->ast = 0;
@@ -2307,6 +2309,12 @@ B8 type_is_subtype(Block* block, Type* one, Type* two) {
 }
 
 Type* type_of_ir(Ir* ir) {
+  if (ir->kind == Ir_Kind_var) {
+    if (sem_var_resolve(ir->var)) {
+      Type* type_var = type_pointer_cell(ir->var->cell, ir->var->declared);
+      type_of_ir_put(ir, type_var);
+    }
+  }
   I32 irid = ir - sem.irs.base;
   Type* type = sem.type_of_irs[irid];
   return type;
@@ -4315,7 +4323,7 @@ Type* type_auto_cast(Block* block, Ir** ir, Type* from, Type* to) {
                var->name   = sem.str_anon;
                var->declared_ir = two;
 
-          sem_declare_resolve(var);
+          sem_var_resolve(var);
           Ir* ir_var = 0;
           {
             Ir  ir_sem = { Ir_Kind_var, .var = var };
@@ -4494,8 +4502,8 @@ void sem_record_declare_fields(Cell* cell, Type* type) {
   return;
 }
 
-Type* sem_declare_resolve(Var* var) {
-  if (var->state == Var_State_resolved) return var->declared;
+B8 sem_var_resolve(Var* var) {
+  if (var->state == Var_State_resolved) return false;
   if (var->state == Var_State_resolving) {
     sem_error_name(Diag_Code_cyclic_declaration, var->loc, var->name);
   }
@@ -4521,7 +4529,7 @@ Type* sem_declare_resolve(Var* var) {
     }
   }
   var->state = Var_State_resolved;
-  return type;
+  return true;
 }
 
 void sem_cell_not_assigned(Block* block, Cell* cell) {
@@ -4698,12 +4706,12 @@ void sem_ir(Block* block, Ir* ir) {
     result = type_array(str_array);
   } break;
   case Ir_Kind_arg: {
-    sem_declare_resolve(ir->var);
+    sem_var_resolve(ir->var);
     result = type_pointer_cell(ir->var->cell, ir->var->declared);
     type_of_cell_put(block, 0, ir->var->cell, ir->var->declared, ir->var->declared);
   } break;
   case Ir_Kind_var: {
-    sem_declare_resolve(ir->var);
+    sem_var_resolve(ir->var);
     result = type_pointer_cell(ir->var->cell, ir->var->declared);
     sem_cell_not_assigned(block, ir->var->cell);
   } break;
@@ -5167,11 +5175,6 @@ void sem_ir(Block* block, Ir* ir) {
     result = sem_name_offset(block, ir);
   } break;
   case Ir_Kind_typeof_load: {
-    if (ir->unary->kind == Ir_Kind_var) {
-      sem_declare_resolve(ir->unary->var);
-      Type* type_var = type_pointer_cell(ir->unary->var->cell, ir->unary->var->declared);
-      type_of_ir_put(ir->unary, type_var);
-    }
     Type* ptr_type = type_of_ir(ir->unary);
     if (ptr_type->kind == Type_Kind_ptr) {
       Pointer* ptr = ptr_type->pointer;
@@ -5441,7 +5444,8 @@ void sem_ir(Block* block, Ir* ir) {
     }
   } break;
   case Ir_Kind_import: {
-    result = sem_declare_resolve(ir->source->ir_var->var);
+    sem_var_resolve(ir->source->ir_var->var);
+    result = ir->source->ir_var->var->declared;
   } break;
   case Ir_Kind_use: {
     Type* base_type = type_of_ir(ir->unary);
@@ -5465,7 +5469,8 @@ void sem_ir(Block* block, Ir* ir) {
         }
       }
       else if (ir_use->kind == Ir_Kind_import) {
-        Type* type = sem_declare_resolve(ir_use->source->ir_var->var);
+        sem_var_resolve(ir_use->source->ir_var->var);
+        Type* type = ir_use->source->ir_var->var->declared;
         if (type_has_field(type, name)) {
           of = ir_use->source->ir_var;
         }
@@ -5766,7 +5771,7 @@ Type* sem_fun(Fun* fun) {
   entry_block->state = Block_State_reachable;
 
   if (fun->kind != Fun_Kind_macro) {
-    sem_declare_resolve(fun->arg_var->var);
+    sem_var_resolve(fun->arg_var->var);
   }
 
   while (sem_worklist_is_not_empty()) {
@@ -5989,7 +5994,8 @@ Ir* sem_ast(Ast* ast) {
     sem_scope_enter(ast->binary.lhs);
 
     Var* block_var = sem_var_new();
-    block_var->name = str_from_cstr("__block");
+         block_var->name = str_from_cstr("__block");
+         block_var->loc  = sem.ast_loc;
     Ir* block_ir = sem_push_var(block_var);
     sem_push_binary(Ir_Kind_store, block_ir, sem.irid_none);
 
@@ -6034,6 +6040,7 @@ Ir* sem_ast(Ast* ast) {
            var->state  = Var_State_unresolved;
            var->name   = sem.str_anon;
            var->declared_ir = lhs;
+           var->loc    = sem.ast_loc;
       Ir* ir_var = sem_push_var(var);
       sem_push_binary(Ir_Kind_store, ir_var, lhs);
       Ir* offset = sem_push_binary(Ir_Kind_ptr_offset, ir_var, rhs);
@@ -6110,7 +6117,8 @@ Ir* sem_ast(Ast* ast) {
     .merge:
     */
     Var* or_var = sem_var_new();
-    or_var->name = str_from_cstr("__or_result");
+         or_var->name = str_from_cstr("__or_result");
+         or_var->loc  = sem.ast_loc;
     Ir* or_var_ir = sem_push_var(or_var);
     Ir* false_value = sem_push_int(0);
     Ir* true_value = sem_push_int(1);
@@ -6167,7 +6175,8 @@ Ir* sem_ast(Ast* ast) {
       result = logic_and A B value
     */
     Var* and_var = sem_var_new();
-    and_var->name = str_from_cstr("__and_result");
+         and_var->name = str_from_cstr("__and_result");
+         and_var->loc  = sem.ast_loc;
     Ir* and_var_ir = sem_push_var(and_var);
     Ir* false_value = sem_push_int(0);
     Ir* true_value = sem_push_int(1);
@@ -6247,7 +6256,8 @@ Ir* sem_ast(Ast* ast) {
 
   case Ast_Kind_else_value: {
     Var* else_var = sem_var_new();
-    else_var->name = str_from_cstr("__else");
+         else_var->name = str_from_cstr("__else");
+         else_var->loc  = sem.ast_loc;
     Ir* else_ir = sem_push_var(else_var);
     sem_push_binary(Ir_Kind_store, else_ir, sem.irid_none);
 
@@ -6331,6 +6341,7 @@ Ir* sem_ast(Ast* ast) {
       var->blocks = sem_fun_temp_end();
       var->declared_ir = range;
       var->kind = Var_Kind_declared;
+      var->loc  = sem.ast_loc;
       sem_push_binary(Ir_Kind_store, sym->ir, ir_min);
     }
 
@@ -6640,9 +6651,12 @@ Fun_Pool sem_ast_root(Sources* sources, Arena* arena, Ast* ast) {
     Source* source = &sources->pool.base[i];
     if (source->ast) {
       Var* var = sem_var_new();
-      var->state = Var_State_unresolved;
-      var->cell->global = true;
-      var->name = source->path;
+           var->state = Var_State_unresolved;
+           var->cell->global = true;
+           var->name = source->path;
+           var->loc.source = source;
+           var->loc.start = 0;
+           var->loc.end   = source->length;
       source->ir_var = sem_push_var(var);
     }
   }
