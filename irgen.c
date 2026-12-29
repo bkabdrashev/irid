@@ -497,7 +497,6 @@ struct Type {
     U64       value;
     Type*     type;
     Pointer*  pointer;
-    Var*      var;
     Array*    array;
     Span*     span;
     Scalar*   scalar;
@@ -1070,9 +1069,25 @@ Cstr cstr_from_funs(Arena* arena, Fun_Pool funs) {
   return result;
 }
 
-void sem_print(void) {
-  assert(0);
-}
+Type* sem_declare_resolve(Var* var);
+Field type_record_get_by_name(Record* record, Str* name);
+Field type_record_get_by_position(Record* record, I32 pos);
+Type* type_of_cell(Block* block, Cell* cell, Type* declared);
+Type* type_of_ir(Ir* ir);
+void type_of_ir_put(Ir* ir, Type* type);
+Type* type_join(Type* one, Type* two);
+Type* type_meet(Type* one, Type* two);
+Type* type_size_defined(I32 bits_size, Type* bits_of);
+B8 scalar_is_single(Scalar* scalar);
+I64 scalar_min(Scalar* scalar);
+Type* type_int(I64 i64);
+Scalar* sem_scalar_merge(Scalar* one, Scalar* two);
+Scalar* sem_scalar_meet(Scalar* one, Scalar* two);
+Scalar* sem_scalar_float_widen(Scalar* scalar);
+Scalar* sem_scalar_int_to_float(Scalar* scalar, I16 bits_size, I16 bits_man);
+B8 type_is_float(Type* type);
+Type* type_float_cast(Type* from, Type* to);
+Type* type_pointer_cell(Cell* cell, Type* declared);
 
 Blocks* sem_blocks_perm(Blocks* temp_list) {
   I32 size = sizeof(Blocks) + temp_list->length * sizeof(Block*);
@@ -1172,7 +1187,8 @@ Ir* sem_push_str(Str* str) {
 Ir* sem_push_var(Var* var) {
   var->loc = sem.ast_loc;
   Ir ir = { .kind = Ir_Kind_var, .var = var };
-  return sem_push(ir);
+  Ir* ir_result = sem_push(ir);
+  return ir_result;
 }
 
 Ir* sem_push_fun(Fun* fun) {
@@ -1569,24 +1585,6 @@ void sem_assign(Ast* lhs, Ir* rhs) {
   } break;
   }
 }
-
-Type* sem_declare_resolve(Var* var);
-Field type_record_get_by_name(Record* record, Str* name);
-Field type_record_get_by_position(Record* record, I32 pos);
-Type* type_of_cell(Block* block, Cell* cell, Type* declared);
-Type* type_of_ir(Ir* ir);
-Type* type_join(Type* one, Type* two);
-Type* type_meet(Type* one, Type* two);
-Type* type_size_defined(I32 bits_size, Type* bits_of);
-B8 scalar_is_single(Scalar* scalar);
-I64 scalar_min(Scalar* scalar);
-Type* type_int(I64 i64);
-Scalar* sem_scalar_merge(Scalar* one, Scalar* two);
-Scalar* sem_scalar_meet(Scalar* one, Scalar* two);
-Scalar* sem_scalar_float_widen(Scalar* scalar);
-Scalar* sem_scalar_int_to_float(Scalar* scalar, I16 bits_size, I16 bits_man);
-B8 type_is_float(Type* type);
-Type* type_float_cast(Type* from, Type* to);
 
 void string_builder_push_scalar(String_Builder* sb, Scalar* scalar) {
   if (scalar->length > 1) {
@@ -4619,11 +4617,6 @@ Type* sem_name_offset(Block* block, Ir* ir) {
 }
 
 void sem_ir(Block* block, Ir* ir) {
-  I32 irid = ir - sem.irs.base;
-  if (sem.type_of_irs[irid]) {
-    return;
-  }
-  // printf("  r%ld\n", ir-sem.irs.base);
   Ir* saved_ir = sem.current_ir;
   Loc saved_loc = sem.current_loc;
   sem.current_ir = ir;
@@ -4705,10 +4698,12 @@ void sem_ir(Block* block, Ir* ir) {
     result = type_array(str_array);
   } break;
   case Ir_Kind_arg: {
+    sem_declare_resolve(ir->var);
     result = type_pointer_cell(ir->var->cell, ir->var->declared);
     type_of_cell_put(block, 0, ir->var->cell, ir->var->declared, ir->var->declared);
   } break;
   case Ir_Kind_var: {
+    sem_declare_resolve(ir->var);
     result = type_pointer_cell(ir->var->cell, ir->var->declared);
     sem_cell_not_assigned(block, ir->var->cell);
   } break;
@@ -5172,6 +5167,11 @@ void sem_ir(Block* block, Ir* ir) {
     result = sem_name_offset(block, ir);
   } break;
   case Ir_Kind_typeof_load: {
+    if (ir->unary->kind == Ir_Kind_var) {
+      sem_declare_resolve(ir->unary->var);
+      Type* type_var = type_pointer_cell(ir->unary->var->cell, ir->unary->var->declared);
+      type_of_ir_put(ir->unary, type_var);
+    }
     Type* ptr_type = type_of_ir(ir->unary);
     if (ptr_type->kind == Type_Kind_ptr) {
       Pointer* ptr = ptr_type->pointer;
@@ -6225,7 +6225,6 @@ Ir* sem_ast(Ast* ast) {
     Ast* cond = ast->binary.lhs->binary.lhs;
     Ast* then_node = ast->binary.lhs->binary.rhs;
     Ast* else_node = ast->binary.rhs;
-    Block* top_block = sem_block_top();
     Ir* cond_ir = sem_ast(cond);
     Block* branch_from_block = sem_block_branch(cond_ir);
     Block* nez_block = sem_block_new();
@@ -6301,7 +6300,6 @@ Ir* sem_ast(Ast* ast) {
     Sym* sym = &new(sem.syms);
     sym->kind = Sym_Kind_variable;
     sym->loc = lhs->loc;
-    sym->ir = sem_push_var(var);
     if (lhs->kind == Ast_Kind_declare) {
       // for name : exp statement
       var->name = str_from_loc(lhs->declare.lhs);
@@ -6326,6 +6324,7 @@ Ir* sem_ast(Ast* ast) {
     sem_sym_put(var->name, sym);
     {
       Ir* ir_min = min ? sem_ast(min) : sem_push_int(0);
+      sym->ir = sem_push_var(var);
       sem_fun_temp();
       Ir* ir_max = sem_ast(max);
       Ir* range = sem_push_binary(Ir_Kind_range, ir_min, ir_max);

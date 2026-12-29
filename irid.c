@@ -67,7 +67,7 @@ I32 irid_sem_path(Cstr path) {
   }
   {
     Str_View str_view = str_view_from_funs(arena, funs);
-    file_write("build/sem.out", str_view);
+    file_write("build/irgen.out", str_view);
   }
   sem_funs(arena, funs, &sources.diags);
   if (diags_has_errors(&sources.diags)) {
