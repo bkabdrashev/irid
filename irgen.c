@@ -3092,6 +3092,7 @@ I64 sem_name_offset_combine(Str* name, I32 offset) {
 
 void sem_record_declare_fields(Cell* cell, Type* type);
 void sem_cell_not_assigned(Block* block, Cell* cell);
+void sem_cell_at_block_put(Block* block, Cell* cell, Type* type);
 void sem_cell_relations_at_block_put(Block* block, Cell* cell, Relations relations);
 Relations* sem_cell_relations_at_block(Block* block, Cell* cell);
 
@@ -3182,6 +3183,9 @@ Field sem_get_field_by_name(Block* block, Ir* ir, Cell* cell, Type* declared, St
       }
       if (type_cell == sem.type_undef) {
         sem_cell_not_assigned(block, cell_field);
+      }
+      else {
+        sem_cell_at_block_put(block, cell_field, result.type);
       }
       result.cell = cell_field;
     }
@@ -4579,6 +4583,7 @@ Type* sem_name_offset(Block* block, Ir* ir) {
       Cell* first_cell  = ptr->set.list[0];
       Field first_field = sem_get_field_by_name(block, ir, first_cell, ptr->declared, ir->name_offset.at);
       Hash_Set set = hash_set_init(sem.perm_arena, ptr->set.len);
+      hash_set_put(&set, first_field.cell);
       Type* declared = sem.type_none;
       for (I32 i = 1; i < ptr->set.len; i++) {
         Cell* cell   = ptr->set.list[i];
@@ -4595,7 +4600,6 @@ Type* sem_name_offset(Block* block, Ir* ir) {
       Pointer* pointer = arena_push(sem.perm_arena, sizeof(Pointer));
                pointer->declared = first_field.type;
                pointer->set = set;
-      hash_set_put(&set, first_field.cell);
       result = type_pointer(pointer);
     }
     else {
