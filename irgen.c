@@ -4462,6 +4462,7 @@ void sem_record_declare_fields(Cell* cell, Type* type) {
     fa_init_zero(sem.perm_arena, cell->cells, type->record->length);
     for (I32 i = 0; i < type->record->length; i++) {
       cell->cells->base[i].global = cell->global;
+      sem_record_declare_fields(&cell->cells->base[i], type->record->types[i]);
     }
   }
   else if (type->kind == Type_Kind_join_records) {
