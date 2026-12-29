@@ -1355,7 +1355,8 @@ Blocks* sem_fun_temp_end() {
   for (I32 i = 0; i < fun->vars->length; i++) {
     Var* temp_var = fun->vars->base[i];
     temp_var->cell = arena_push_zero_type(sem.perm_arena, Cell, 1);
-    temp_var->cell->block_types = arena_push_zero(sem.perm_arena, blocks->length * sizeof(Type*));
+    temp_var->cell->block_types     = arena_push_zero(sem.perm_arena, blocks->length * sizeof(Type*));
+    temp_var->cell->block_relations = arena_push_zero(sem.perm_arena, blocks->length * sizeof(Relations*));
   }
 
   del(sem.fun_stack);

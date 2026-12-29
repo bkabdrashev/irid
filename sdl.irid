@@ -9,7 +9,6 @@ Renderer       : #type 64'#bits(opaque:"SDL_Renderer")
 QUIT           : 0x100
 KEY_DOWN       : 0x300
 MOUSE_MOTION   : 0x400
-Event          : #type (128*8)'#bits(QuitEvent \ KeyboardEvent \ MouseMotionEvent \ UnknownEvent)
 WindowID       : #type U32
 KeyboardID     : #type U32
 Keycode        : #type U32
@@ -48,6 +47,8 @@ SCANCODE_Y : 28
 SCANCODE_Z : 29
 
 Scancode : #type U16 // TODO: enum
+
+Event : #type (128*8)'#bits(QuitEvent \ KeyboardEvent \ MouseMotionEvent \ UnknownEvent)
 
 UnknownEvent : #type (
   type      : U32 0

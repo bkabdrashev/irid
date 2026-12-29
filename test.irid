@@ -1,14 +1,9 @@
-// I32_MAX :  2147483647
-// I32_MIN : -2147483647 - 1
-// I32 : #type 32'#bits(I32_MIN..I32_MAX)
+I32_MAX :  2147483647
+I32_MIN : -2147483647 - 1
+I32 : #type 32'#bits(I32_MIN..I32_MAX)
 
-A : @B
-B : @A
-
-
-// A: (val:1; next:@B);
-// B: (val:2; next:@A);
-// a: A;
-// b: B;
-// a.next = @b;
-// a.next@.val
+v := (t: I32 1; f:10) \ (t: I32 2; s:20)
+if v.t == 1
+  v.f
+else
+  v.s
