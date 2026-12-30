@@ -242,19 +242,13 @@ LLVMValueRef llvm_default_of_type(Type* type) {
     result = LLVMConstInt(llvm_type, 0, false);
   } break;
   case Type_Kind_ptr: {
-    if (type->pointer->set.len > 0) {
-      Var* var = type->pointer->set.list[0];
-      result = llvm_of_ir(var->declared_ir);
-    }
-    else {
-      Type* declared = type->pointer->declared;
-      LLVMValueRef llvm_of_default = llvm_default_of_type(declared);
-      LLVMTypeRef llvm_var_type = llvm_of_type(declared);
-      LLVMValueRef llvm_global = LLVMAddGlobal(llvm_gen.module, llvm_var_type, "__stub");
-      LLVMSetInitializer(llvm_global, llvm_of_default);
-      LLVMSetGlobalConstant(llvm_global, false);
-      result = llvm_global;
-    }
+    Type* declared = type->pointer->declared;
+    LLVMValueRef llvm_of_default = llvm_default_of_type(declared);
+    LLVMTypeRef llvm_var_type = llvm_of_type(declared);
+    LLVMValueRef llvm_global = LLVMAddGlobal(llvm_gen.module, llvm_var_type, "__stub");
+    LLVMSetInitializer(llvm_global, llvm_of_default);
+    LLVMSetGlobalConstant(llvm_global, false);
+    result = llvm_global;
   } break;
   case Type_Kind_scalar: {
     LLVMTypeRef llvm_type = llvm_of_type(type);
@@ -762,16 +756,13 @@ void llvm_ir(Ir* ir) {
     Array* array = declared->array;
 
     LLVMTypeRef llvm_type_length  = llvm_of_type(type_to->span->length);
-    LLVMTypeRef llvm_type_of_type = llvm_of_type(type_to->span->of_type);
-    LLVMTypeRef llvm_type_ptr_of_type = LLVMPointerType(llvm_type_of_type, 0);
-
-    LLVMValueRef* values = arena_push(llvm_gen.perm_arena, 2 * sizeof(LLVMValueRef));
-    values[0] = LLVMConstInt(llvm_type_length, array->length, false);
+    LLVMTypeRef llvm_type = llvm_of_type(type_to);
 
     LLVMValueRef ptr_to_array = llvm_of_ir(ir->cast_value);
-    values[1] = LLVMBuildPointerCast(llvm_gen.builder, ptr_to_array, llvm_type_ptr_of_type, "");
-
-    result = LLVMConstStructInContext(llvm_gen.context, values, 2, false);
+    LLVMValueRef llvm_length = LLVMConstInt(llvm_type_length, array->length, false);
+    result = LLVMGetUndef(llvm_type);
+    result = LLVMBuildInsertValue(llvm_gen.builder, result, llvm_length, 0, "");
+    result = LLVMBuildInsertValue(llvm_gen.builder, result, ptr_to_array, 1, "");
   } break;
   case Ir_Kind_group:
   case Ir_Kind_record: {
