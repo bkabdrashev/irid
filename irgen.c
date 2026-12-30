@@ -476,6 +476,7 @@ typedef enum Type_Kind {
   Type_Kind_type,
   Type_Kind_scalar,
   Type_Kind_ptr,
+  Type_Kind_var,
   Type_Kind_array,
   Type_Kind_span,
   Type_Kind_record,
@@ -496,6 +497,7 @@ struct Type {
   union Type_Data {
     U64       value;
     Type*     type;
+    Var*      var;
     Pointer*  pointer;
     Array*    array;
     Span*     span;
@@ -1073,7 +1075,7 @@ B8 sem_var_resolve(Var* var);
 Field type_record_get_by_name(Record* record, Str* name);
 Field type_record_get_by_position(Record* record, I32 pos);
 Type* type_of_cell(Block* block, Cell* cell, Type* declared);
-Type* type_of_ir(Ir* ir);
+Type* type_of_ir_resolved(Ir* ir);
 void type_of_ir_put(Ir* ir, Type* type);
 Type* type_join(Type* one, Type* two);
 Type* type_meet(Type* one, Type* two);
@@ -1632,6 +1634,9 @@ void string_builder_push_type(String_Builder* sb, Type* type) {
   case Type_Kind_none:
     string_builder_push_cstr(sb, "none");
   break;
+  case Type_Kind_var:
+    string_builder_push_cstr(sb, "var");
+  break;
   case Type_Kind_undefined:
     string_builder_push_cstr(sb, "undef");
   break;
@@ -1778,7 +1783,7 @@ Str_View str_view_from_sem(Arena* arena, Fun_Pool funs) {
         string_builder_push_indent(&sb, 2);
         string_builder_push_ir(&sb, ir);
         string_builder_push_cstr(&sb, " : ");
-        Type* type = type_of_ir(ir);
+        Type* type = type_of_ir_resolved(ir);
         string_builder_push_type(&sb, type);
       }
       switch (block->kind) {
@@ -1966,6 +1971,7 @@ B8 type_is_same_rec(Type* one, Type* two, Subtype_Visited* visited) {
     case Type_Kind_none: {
       result = true;
     } break;
+    case Type_Kind_var: assert(0);
     case Type_Kind_undefined: {
       result = false;
     } break;
@@ -2091,6 +2097,7 @@ B8 type_is_subtype_rec(Type* one, Type* two, Subtype_Visited* visited) {
   }
   if (one->kind == two->kind) {
     switch (one->kind) {
+    case Type_Kind_var: assert(0);
     case Type_Kind_none: {
       result = true;
     } break;
@@ -2275,6 +2282,7 @@ void sem_element_of_join_put(Ir* ir, Type* element) {
 B8 type_is_const(Type* type) {
   B8 result = false;
   switch (type->kind) {
+    case Type_Kind_var: assert(0);
   case Type_Kind_none: {
     result = true;
   } break;
@@ -2325,13 +2333,18 @@ B8 type_is_subtype(Type* one, Type* two) {
   return result;
 }
 
-Type* type_of_ir(Ir* ir) {
-  if (ir->kind == Ir_Kind_var) {
-    if (sem_var_resolve(ir->var)) {
-      Type* type_var = type_pointer_cell(ir->var->cell, ir->var->declared);
-      type_of_ir_put(ir, type_var);
-    }
+Type* type_of_ir_resolved(Ir* ir) {
+  I32 irid = ir - sem.irs.base;
+  Type* type = sem.type_of_irs[irid];
+  if (type->kind == Type_Kind_var) {
+    sem_var_resolve(type->var);
+    type = type_pointer_cell(type->var->cell, type->var->declared);
+    type_of_ir_put(ir, type);
   }
+  return type;
+}
+
+Type* type_of_ir(Ir* ir) {
   I32 irid = ir - sem.irs.base;
   Type* type = sem.type_of_irs[irid];
   return type;
@@ -2801,7 +2814,7 @@ Ir* sem_push_ir(Block* block, Ir sem_ir) {
 Ir* sem_push_int_extend(Block* block, Ir* value, I16 bits) {
   Ir sem_ir = { Ir_Kind_int_cast, .int_cast = { .value=value, .bits = bits } };
   Ir* new_ir = sem_push_ir(block, sem_ir);
-  Type* value_type = type_of_ir(value);
+  Type* value_type = type_of_ir_resolved(value);
   Type* type = &new(sem.types);
   *type = *value_type;
   type->bits_size = bits;
@@ -2847,8 +2860,8 @@ Ir* sem_push_array_cast(Block* block, Ir* value, Type* type) {
 }
 
 Type_Pair type_of_ir_binary(Ir* ir) {
-  Type* one = type_of_ir(ir->binary.one);
-  Type* two = type_of_ir(ir->binary.two);
+  Type* one = type_of_ir_resolved(ir->binary.one);
+  Type* two = type_of_ir_resolved(ir->binary.two);
   Type_Pair result = { one, two };
   return result;
 }
@@ -2861,11 +2874,11 @@ void sem_error_binary_operand_impl(Ir* ir, Cstr op, Cstr compiler_file, I32 comp
 }
 
 void sem_error_unary_operand_impl(Ir* ir, Cstr op, Cstr compiler_file, I32 compiler_line) {
-  sem_error_operand_impl(ir->loc, op, type_of_ir(ir->unary), compiler_file, compiler_line);
+  sem_error_operand_impl(ir->loc, op, type_of_ir_resolved(ir->unary), compiler_file, compiler_line);
 }
 
 Type* type_of_ir_unary(Ir* ir) {
-  Type* result = type_of_ir(ir->unary);
+  Type* result = type_of_ir_resolved(ir->unary);
   return result;
 }
 
@@ -3335,6 +3348,7 @@ Type* type_meet(Type* one, Type* two) {
   }
   else {
     switch (one->kind) {
+    case Type_Kind_var: assert(0);
     case Type_Kind_none: break;
     case Type_Kind_undefined: {
       result = sem.type_undef;
@@ -3467,6 +3481,20 @@ Type* type_join(Type* one, Type* two) {
   }
   else {
     sem_error_type_mismatch(sem.current_ir->loc, two, one);
+  }
+  return result;
+}
+
+Type* type_var(Var* var) {
+  Type* result = sem.type_none;
+  {
+    Type* type = &new(sem.types);
+          type->kind         = Type_Kind_var;
+          type->bits_size    = 64;
+          type->bits_align   = 64;
+          type->flag         = Type_Flag_size_defined;
+          type->var          = var;
+    result = type_in_set(type);
   }
   return result;
 }
@@ -3801,7 +3829,7 @@ void sem_type_of_ir_narrow(Sem_Tasks* tasks, Ir* ir, Type* new_type) {
     sem_type_of_ir_narrow(tasks, ir->cast_value, new_type);
   }
   if (ir->kind == Ir_Kind_load) {
-    Type* ptr_type = type_of_ir(ir->unary);
+    Type* ptr_type = type_of_ir_resolved(ir->unary);
     if (ptr_type->kind == Type_Kind_ptr) {
       Pointer* ptr = ptr_type->pointer;
       if (ptr->set.len == 1) {
@@ -3987,8 +4015,8 @@ void sem_narrow_nez_ir(Sem_Tasks* tasks, Ir* cond_ir) {
     sem_narrow_nez_ir(tasks, cond_ir->binary.one->binary.two);
   } break;
   case Ir_Kind_logic_or: {
-    Type* one = type_of_ir(cond_ir->binary.one->binary.one);
-    Type* two = type_of_ir(cond_ir->binary.one->binary.two);
+    Type* one = type_of_ir_resolved(cond_ir->binary.one->binary.one);
+    Type* two = type_of_ir_resolved(cond_ir->binary.one->binary.two);
     if (type_is_false(one)) sem_narrow_nez_ir(tasks, cond_ir->binary.one->binary.two);
     if (type_is_false(two)) sem_narrow_nez_ir(tasks, cond_ir->binary.one->binary.one);
   } break;
@@ -4021,7 +4049,7 @@ void sem_narrow_nez_ir(Sem_Tasks* tasks, Ir* cond_ir) {
     }
   } break;
   case Ir_Kind_load: {
-    Type* ptr_type = type_of_ir(cond_ir->unary);
+    Type* ptr_type = type_of_ir_resolved(cond_ir->unary);
     if (ptr_type->kind == Type_Kind_ptr) {
       Pointer* ptr = ptr_type->pointer;
       if (hash_set_exists(&ptr->set, tasks->cell)) {
@@ -4038,8 +4066,8 @@ void sem_narrow_eqz_ir(Sem_Tasks* tasks, Ir* cond_ir) {
   // cond_ir == 0
   switch (cond_ir->kind) {
   case Ir_Kind_logic_and: {
-    Type* one = type_of_ir(cond_ir->binary.one->binary.one);
-    Type* two = type_of_ir(cond_ir->binary.one->binary.two);
+    Type* one = type_of_ir_resolved(cond_ir->binary.one->binary.one);
+    Type* two = type_of_ir_resolved(cond_ir->binary.one->binary.two);
     if (type_is_true(one)) sem_narrow_eqz_ir(tasks, cond_ir->binary.one->binary.two);
     if (type_is_true(two)) sem_narrow_eqz_ir(tasks, cond_ir->binary.one->binary.one);
   } break;
@@ -4076,7 +4104,7 @@ void sem_narrow_eqz_ir(Sem_Tasks* tasks, Ir* cond_ir) {
     }
   } break;
   case Ir_Kind_load: {
-    Type* ptr_type = type_of_ir(cond_ir->unary);
+    Type* ptr_type = type_of_ir_resolved(cond_ir->unary);
     if (ptr_type->kind == Type_Kind_ptr) {
       Pointer* ptr = ptr_type->pointer;
       if (hash_set_exists(&ptr->set, tasks->cell)) {
@@ -4252,7 +4280,7 @@ Type* type_auto_cast(Block* block, Ir** ir, Type* from, Type* to) {
       else if (from->scalar->kind == Scalar_Kind_int && to->scalar->kind == Scalar_Kind_int) {
         if (ir) {
           *ir = sem_push_int_extend(block, *ir, to->bits_size);
-          result = type_of_ir(*ir);
+          result = type_of_ir_resolved(*ir);
         }
         else {
           result = &new(sem.types);
@@ -4559,7 +4587,7 @@ B8 sem_var_resolve(Var* var) {
   }
   Type* type = 0;
   if (var->declared_ir) {
-    type = type_of_ir(var->declared_ir);
+    type = type_of_ir_resolved(var->declared_ir);
     if (type) {
       if (type->kind == Type_Kind_type) {
         type = type->type;
@@ -4612,7 +4640,7 @@ B8 type_has_field(Type* type, Str* name) {
 
 Type* sem_name_offset(Block* block, Ir* ir) {
   Type* result = sem.type_none;
-  Type* of_type = type_of_ir(ir->name_offset.of);
+  Type* of_type = type_of_ir_resolved(ir->name_offset.of);
   if (of_type->kind == Type_Kind_ptr) {
     Pointer* ptr = of_type->pointer;
     if (of_type->pointer->set.len > 0) {
@@ -4752,8 +4780,7 @@ void sem_ir(Block* block, Ir* ir) {
     type_of_cell_put(block, 0, ir->var->cell, ir->var->declared, ir->var->declared);
   } break;
   case Ir_Kind_var: {
-    sem_var_resolve(ir->var);
-    result = type_pointer_cell(ir->var->cell, ir->var->declared);
+    result = type_var(ir->var);
     sem_cell_not_assigned(block, ir->var->cell);
   } break;
   case Ir_Kind_join: {
@@ -4944,8 +4971,8 @@ void sem_ir(Block* block, Ir* ir) {
                    "the bitwise and operator");
   } break;
   case Ir_Kind_logic_and: {
-    Type* one = type_of_ir(ir->binary.one->binary.one);
-    Type* two = type_of_ir(ir->binary.one->binary.two);
+    Type* one = type_of_ir_resolved(ir->binary.one->binary.one);
+    Type* two = type_of_ir_resolved(ir->binary.one->binary.two);
     if ((type_is_false(one)) || (two && type_is_false(two))) {
       result = sem.type_zero;
     }
@@ -4957,8 +4984,8 @@ void sem_ir(Block* block, Ir* ir) {
     }
   } break;
   case Ir_Kind_logic_or: {
-    Type* one = type_of_ir(ir->binary.one->binary.one);
-    Type* two = type_of_ir(ir->binary.one->binary.two);
+    Type* one = type_of_ir_resolved(ir->binary.one->binary.one);
+    Type* two = type_of_ir_resolved(ir->binary.one->binary.two);
     if (type_is_true(one) || (two && type_is_true(two))) {
       result = sem.type_one;
     }
@@ -5030,7 +5057,7 @@ void sem_ir(Block* block, Ir* ir) {
     }
   } break;
   case Ir_Kind_pos: {
-    Type* one = type_of_ir(ir->unary);
+    Type* one = type_of_ir_resolved(ir->unary);
     if (one->kind == Type_Kind_scalar) {
       result = one;
     }
@@ -5039,7 +5066,7 @@ void sem_ir(Block* block, Ir* ir) {
     }
   } break;
   case Ir_Kind_neg: {
-    Type* one = type_of_ir(ir->unary);
+    Type* one = type_of_ir_resolved(ir->unary);
     if (type_is_float(one)) {
       result = type_float_full(one->scalar->bits_exp, one->scalar->bits_man);
     }
@@ -5068,7 +5095,7 @@ void sem_ir(Block* block, Ir* ir) {
     new_record->types   = arena_push(sem.perm_arena, new_record->length * sizeof(Type*));
     new_record->offsets = arena_push(sem.perm_arena, new_record->length * sizeof(I32));
     for (I32 i = 0; i < ir->rec->length; i++) {
-      Type* type = type_of_ir(ir->rec->irs[i]);
+      Type* type = type_of_ir_resolved(ir->rec->irs[i]);
       new_record->types[i] = type;
     }
     new_record->position_from_name   = ir->rec->position_from_name;
@@ -5082,7 +5109,7 @@ void sem_ir(Block* block, Ir* ir) {
     new_record->types   = arena_push(sem.perm_arena, new_record->length * sizeof(Type*));
     new_record->offsets = arena_push(sem.perm_arena, new_record->length * sizeof(I32));
     for (I32 i = 0; i < ir->rec->length; i++) {
-      Type* type = type_of_ir(ir->rec->irs[i]);
+      Type* type = type_of_ir_resolved(ir->rec->irs[i]);
       if (type->kind == Type_Kind_type) {
         type = type->type;
       }
@@ -5093,12 +5120,12 @@ void sem_ir(Block* block, Ir* ir) {
     result = type_record(new_record);
   } break;
   case Ir_Kind_meet: {
-    Type* type_one = type_of_ir(ir->binary.one);
-    Type* type_two = type_of_ir(ir->binary.two);
+    Type* type_one = type_of_ir_resolved(ir->binary.one);
+    Type* type_two = type_of_ir_resolved(ir->binary.two);
     result = type_meet(type_one, type_two);
   } break;
   case Ir_Kind_span: {
-    Type* unary = type_of_ir(ir->unary);
+    Type* unary = type_of_ir_resolved(ir->unary);
     Span* span = arena_push(sem.perm_arena, sizeof(Span));
     span->length = sem.type_len;
     if (unary->kind == Type_Kind_type) {
@@ -5108,8 +5135,8 @@ void sem_ir(Block* block, Ir* ir) {
     result = type_span(span);
   } break;
   case Ir_Kind_array: {
-    Type* one_type = type_of_ir(ir->binary.one);
-    Type* two_type = type_of_ir(ir->binary.two);
+    Type* one_type = type_of_ir_resolved(ir->binary.one);
+    Type* two_type = type_of_ir_resolved(ir->binary.two);
     if (one_type->kind == Type_Kind_scalar) {
       if (scalar_is_single(one_type->scalar)) {
         I64 length = scalar_min(one_type->scalar);
@@ -5135,8 +5162,8 @@ void sem_ir(Block* block, Ir* ir) {
     }
   } break;
   case Ir_Kind_ptr_offset: {
-    Type* of_type = type_of_ir(ir->binary.one);
-    Type* at_type = type_of_ir(ir->binary.two);
+    Type* of_type = type_of_ir_resolved(ir->binary.one);
+    Type* at_type = type_of_ir_resolved(ir->binary.two);
     if (at_type->kind == Type_Kind_scalar) {
       if (of_type->kind == Type_Kind_ptr) {
         Type* declared = of_type->pointer->declared;
@@ -5173,7 +5200,7 @@ void sem_ir(Block* block, Ir* ir) {
     }
   } break;
   case Ir_Kind_position_offset: {
-    Type* of_type = type_of_ir(ir->position.of);
+    Type* of_type = type_of_ir_resolved(ir->position.of);
     I64   at      = ir->position.at;
     if (of_type->kind == Type_Kind_ptr) {
       Pointer* ptr = of_type->pointer;
@@ -5216,7 +5243,7 @@ void sem_ir(Block* block, Ir* ir) {
     result = sem_name_offset(block, ir);
   } break;
   case Ir_Kind_typeof_load: {
-    Type* ptr_type = type_of_ir(ir->unary);
+    Type* ptr_type = type_of_ir_resolved(ir->unary);
     if (ptr_type->kind == Type_Kind_ptr) {
       Pointer* ptr = ptr_type->pointer;
       result = ptr->declared;
@@ -5232,7 +5259,7 @@ void sem_ir(Block* block, Ir* ir) {
     }
   } break;
   case Ir_Kind_load: {
-    Type* ptr_type = type_of_ir(ir->unary);
+    Type* ptr_type = type_of_ir_resolved(ir->unary);
     if (ptr_type->kind == Type_Kind_ptr) {
       Pointer* ptr = ptr_type->pointer;
       Hash_Set set = ptr->set;
@@ -5262,7 +5289,7 @@ void sem_ir(Block* block, Ir* ir) {
   } break;
   case Ir_Kind_store: {
     Type* lhs = type_of_ir(ir->binary.one);
-    Type* rhs = type_of_ir(ir->binary.two);
+    Type* rhs = type_of_ir_resolved(ir->binary.two);
     if (lhs->kind == Type_Kind_ptr) {
       Pointer* ptr = lhs->pointer;
       Hash_Set set = ptr->set;
@@ -5286,6 +5313,19 @@ void sem_ir(Block* block, Ir* ir) {
         }
       }
     }
+    else if (lhs->kind == Type_Kind_var) {
+      if (lhs->var->declared_ir) {
+        sem_var_resolve(lhs->var);
+      }
+      else {
+        if (!lhs->var->declared) {
+          lhs->var->declared = sem.type_none;
+        }
+        lhs->var->declared = type_join(lhs->var->declared, rhs);
+      }
+      Cell* cell = lhs->var->cell;
+      type_of_cell_put(block, &ir->binary.two, cell, lhs->var->declared, rhs);
+    }
     else {
       assert(0);
       sem_error_type(Diag_Code_invalid_store, ir->loc, lhs);
@@ -5293,13 +5333,13 @@ void sem_ir(Block* block, Ir* ir) {
     result = rhs;
   } break;
   case Ir_Kind_ptr: {
-    Type* type_unary = type_of_ir(ir->unary);
+    Type* type_unary = type_of_ir_resolved(ir->unary);
 
     if (type_unary->kind == Type_Kind_type) {
       result = type_pointer_to(type_unary->type);
     }
     else if (ir->unary->kind == Ir_Kind_typeof_load) {
-      Type* ptr_type = type_of_ir(ir->unary->unary);
+      Type* ptr_type = type_of_ir_resolved(ir->unary->unary);
       result = ptr_type;
     }
     else {
@@ -5489,7 +5529,7 @@ void sem_ir(Block* block, Ir* ir) {
     result = ir->source->ir_var->var->declared;
   } break;
   case Ir_Kind_use: {
-    Type* base_type = type_of_ir(ir->unary);
+    Type* base_type = type_of_ir_resolved(ir->unary);
     if (base_type->kind != Type_Kind_record && base_type->kind != Type_Kind_join_records) {
       sem_error_type(Diag_Code_invalid_field_base, ir->loc, base_type);
     }
@@ -5501,7 +5541,7 @@ void sem_ir(Block* block, Ir* ir) {
     for (Use* use = ir->maybe_using.uses; use; use = use->next) {
       Ir* ir_use = use->base;
       if (ir_use->kind == Ir_Kind_load) {
-        Type* type_ptr = type_of_ir(ir_use->unary);
+        Type* type_ptr = type_of_ir_resolved(ir_use->unary);
         Pointer* pointer = type_ptr->pointer;
         Type* declared = pointer->declared;
         if (type_has_field(declared, name)) {
@@ -5517,7 +5557,7 @@ void sem_ir(Block* block, Ir* ir) {
         }
       }
       else {
-        Type* type = type_of_ir(ir_use);
+        Type* type = type_of_ir_resolved(ir_use);
         if (type_has_field(type, name)) {
           of = ir_use;
         }
@@ -5532,7 +5572,7 @@ void sem_ir(Block* block, Ir* ir) {
     result = sem_name_offset(block, ir);
   } break;
   case Ir_Kind_run: {
-    Type* type = type_of_ir(ir->unary);
+    Type* type = type_of_ir_resolved(ir->unary);
     if (type_is_const(type)) {
       result = type;
     }
@@ -5579,7 +5619,7 @@ void sem_block(Block* block) {
   }
   if (block->state == Block_State_reachable) {
     if (block->kind == Block_Kind_branch) {
-      Type* cond_type = type_of_ir(block->branch.cond);
+      Type* cond_type = type_of_ir_resolved(block->branch.cond);
       if (!cond_type || cond_type->kind != Type_Kind_scalar) {
         sem_error_type(Diag_Code_invalid_condition, block->branch.cond->loc, cond_type);
       }
@@ -5838,7 +5878,7 @@ Type* sem_fun(Fun* fun) {
 
   if (fun->ret_ir->var->kind != Var_Kind_declared) {
     fun->ret_ir->var->declared = function->ret;
-    type_of_ir(fun->ret_ir);
+    type_of_ir_resolved(fun->ret_ir);
   }
   fun->type = type_function(function);
 

@@ -90,6 +90,7 @@ LLVMTypeRef llvm_of_type(Type* type) {
       result = llvm_gen.type_none;
     }
     else switch (type->kind) {
+    case Type_Kind_var: assert(0);
     case Type_Kind_none: {
       result = llvm_gen.type_none;
     } break;
@@ -196,7 +197,7 @@ void llvm_of_block_put(Block* block, LLVMBasicBlockRef bb) {
 }
 
 LLVMTypeRef llvm_type_of_ir(LLVMContextRef context, Ir* ir) {
-  Type* ir_type = type_of_ir(ir);
+  Type* ir_type = type_of_ir_resolved(ir);
   return llvm_of_type(ir_type);
 }
 
@@ -228,6 +229,7 @@ LLVMValueRef llvm_default_of_type(Type* type) {
     result = llvm_gen.none;
   }
   else switch (type->kind) {
+  case Type_Kind_var: assert(0);
   case Type_Kind_none: {
     result = llvm_gen.none;
   } break;
@@ -375,7 +377,7 @@ void llvm_ir(Ir* ir) {
   LLVMValueRef llvm_two = 0;
   LLVMValueRef llvm_unary = 0;
 
-  Type* type = type_of_ir(ir);
+  Type* type = type_of_ir_resolved(ir);
 
   if (ir->kind & Ir_Flag_binary) {
     llvm_one = llvm_of_ir(ir->binary.one);
@@ -444,7 +446,7 @@ void llvm_ir(Ir* ir) {
   } break;
   case Ir_Kind_float_cast: {
     LLVMValueRef llvm_val = llvm_of_ir(ir->int_cast.value);
-    Type* from = type_of_ir(ir->int_cast.value);
+    Type* from = type_of_ir_resolved(ir->int_cast.value);
     LLVMTypeRef llvm_to = llvm_of_type(type);
     if (from->scalar->bits_exp == F32_EXP && type->scalar->bits_exp == F64_EXP) {
       result = LLVMBuildFPExt(llvm_gen.builder, llvm_val, llvm_to, "");
@@ -474,7 +476,7 @@ void llvm_ir(Ir* ir) {
   case Ir_Kind_or: case Ir_Kind_xor: case Ir_Kind_and:
   case Ir_Kind_eq: case Ir_Kind_ne: case Ir_Kind_lt: case Ir_Kind_le: case Ir_Kind_gt: case Ir_Kind_ge:
   {
-    B8 is_float = type_is_float(type_of_ir(ir->binary.one));
+    B8 is_float = type_is_float(type_of_ir_resolved(ir->binary.one));
     switch (ir->kind) {
       case Ir_Kind_add: result = is_float
         ? LLVMBuildFAdd(llvm_gen.builder, llvm_one, llvm_two, "")
@@ -521,7 +523,7 @@ void llvm_ir(Ir* ir) {
     result = llvm_unary;
   } break;
   case Ir_Kind_neg: {
-    if (type_is_float(type_of_ir(ir->unary))) {
+    if (type_is_float(type_of_ir_resolved(ir->unary))) {
       result = LLVMBuildFNeg(llvm_gen.builder, llvm_unary, "");
     }
     else {
@@ -529,14 +531,14 @@ void llvm_ir(Ir* ir) {
     }
   } break;
   case Ir_Kind_call: {
-    Type* fun_type = type_of_ir(ir->binary.one);
+    Type* fun_type = type_of_ir_resolved(ir->binary.one);
     if (fun_type == sem.fun_bits || fun_type == sem.fun_float) {
       result = llvm_gen.none;
     }
     else if (fun_type->kind == Type_Kind_fun) {
       LLVMTypeRef llvm_fun_type = llvm_of_type_function(fun_type->function);
       Ir*   ir_arg   = ir->binary.two;
-      Type* arg_type = type_of_ir(ir_arg);
+      Type* arg_type = type_of_ir_resolved(ir_arg);
       LLVMValueRef* llvm_args;
       I32 llvm_arg_count = 0;
       if (arg_type->kind == Type_Kind_none) {
@@ -565,7 +567,7 @@ void llvm_ir(Ir* ir) {
     }
     else if (fun_type->kind == Type_Kind_type) {
       Ir* ir_arg   = ir->binary.two;
-      Type* arg_type = type_of_ir(ir_arg);
+      Type* arg_type = type_of_ir_resolved(ir_arg);
       LLVMValueRef llvm_arg = llvm_of_ir(ir_arg);
       result = llvm_conversion(llvm_arg, arg_type, fun_type->type);
     }
@@ -580,7 +582,7 @@ void llvm_ir(Ir* ir) {
     }
   } break;
   case Ir_Kind_ptr_offset: {
-    Type* of_type = type_of_ir(ir->binary.one);
+    Type* of_type = type_of_ir_resolved(ir->binary.one);
     if (of_type->kind == Type_Kind_ptr) {
       Type* ptr_to = of_type->pointer->declared;
       if (ptr_to->kind == Type_Kind_array) {
@@ -619,7 +621,7 @@ void llvm_ir(Ir* ir) {
     }
   } break;
   case Ir_Kind_name_offset: {
-    Type* of_type = type_of_ir(ir->name_offset.of);
+    Type* of_type = type_of_ir_resolved(ir->name_offset.of);
     if (of_type->kind == Type_Kind_ptr) {
       Type* object_type = of_type->pointer->declared;
       if (object_type->kind == Type_Kind_record) {
@@ -659,7 +661,7 @@ void llvm_ir(Ir* ir) {
     }
   } break;
   case Ir_Kind_position_offset: {
-    Type* of_type = type_of_ir(ir->position.of);
+    Type* of_type = type_of_ir_resolved(ir->position.of);
 
     if (of_type->kind == Type_Kind_ptr) {
       I32 at = ir->position.at;
@@ -704,7 +706,7 @@ void llvm_ir(Ir* ir) {
 
     LLVMTypeRef llvm_type = llvm_of_type(type_to);
     LLVMValueRef llvm_val = llvm_of_ir(ir->cast_value);
-    Type* type_from = type_of_ir(ir->cast_value);
+    Type* type_from = type_of_ir_resolved(ir->cast_value);
     assert(type_from->kind == Type_Kind_record);
 
     result = LLVMGetUndef(llvm_type);
@@ -729,7 +731,7 @@ void llvm_ir(Ir* ir) {
 
     LLVMTypeRef llvm_type = llvm_of_type(type_to);
     LLVMValueRef llvm_val = llvm_of_ir(ir->cast_value);
-    Type* type_from = type_of_ir(ir->cast_value);
+    Type* type_from = type_of_ir_resolved(ir->cast_value);
     assert(type_from->kind == Type_Kind_array);
 
     I32 length = type_to->array->length;
@@ -749,7 +751,7 @@ void llvm_ir(Ir* ir) {
     // a: []I8 = "AB"
     Type* type_to = type;
     assert(type_to->kind == Type_Kind_span);
-    Type* type_from = type_of_ir(ir->cast_value);
+    Type* type_from = type_of_ir_resolved(ir->cast_value);
     assert(type_from->kind == Type_Kind_ptr);
     Type* declared = type_from->pointer->declared;
     assert(declared->kind == Type_Kind_array);
@@ -774,7 +776,7 @@ void llvm_ir(Ir* ir) {
     }
   } break;
   case Ir_Kind_ptr: {
-    Type* type_unary = type_of_ir(ir->unary);
+    Type* type_unary = type_of_ir_resolved(ir->unary);
 
     if (type_unary->kind == Type_Kind_type) {
       result = llvm_of_ir(ir->unary);
@@ -832,7 +834,7 @@ void llvm_block(Block* block) {
     LLVMValueRef llvm_cond       = llvm_of_ir(block->branch.cond);
     LLVMTypeRef  llvm_cond_type  = LLVMTypeOf(llvm_cond);
     LLVMValueRef llvm_cond_bool;
-    if (type_is_float(type_of_ir(block->branch.cond))) {
+    if (type_is_float(type_of_ir_resolved(block->branch.cond))) {
       LLVMValueRef llvm_zero = LLVMConstReal(llvm_cond_type, 0.0);
       llvm_cond_bool = LLVMBuildFCmp(llvm_gen.builder, LLVMRealUNE, llvm_cond, llvm_zero, "");
     }
