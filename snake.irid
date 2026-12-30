@@ -180,7 +180,7 @@ new_food(); new_food()
 new_food(); new_food()
 
 while game.running
-  event: sdl.Event
+  event: sdl.Event = sdl.UnknownEvent
   while sdl.PollEvent(@event)
     if event.type == sdl.QUIT
       print_str("Event Quit")

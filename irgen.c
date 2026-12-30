@@ -2203,6 +2203,16 @@ B8 type_is_subtype_rec(Type* one, Type* two, Subtype_Visited* visited) {
       result = false;
     }
   }
+  else if (one->kind == Type_Kind_record && two->kind == Type_Kind_join_records) {
+    result = false;
+    for (I32 i = 0; i < two->join->records.len; i++) {
+      Type* element = two->join->records.list[i];
+      if (type_is_subtype_rec(one, element, visited)) {
+        result = true;
+        break;
+      }
+    }
+  }
   else {
     result = false;
   }
@@ -2301,7 +2311,7 @@ B8 type_is_const(Type* type) {
   return result;
 }
 
-B8 type_is_subtype(Block* block, Type* one, Type* two) {
+B8 type_is_subtype(Type* one, Type* two) {
   Subtype_Visited visited = {0};
   visited.base = arena_push(sem.temp_arena, sizeof(Void_Pair));
   B8 result = type_is_subtype_rec(one, two, &visited);
@@ -4357,6 +4367,19 @@ Type* type_auto_cast(Block* block, Ir** ir, Type* from, Type* to) {
       sem_error_type_mismatch(sem.current_ir->loc, to, from);
     }
   }
+  else if (to->kind == Type_Kind_join_records) {
+    for (I32 i = 0; i < to->join->records.len; i++) {
+      Type* element_to = to->join->records.list[i];
+      if (type_is_subtype(from, element_to)) {
+        Type* element_from = type_auto_cast(block, ir, from, element_to);
+        Join* join = arena_push(sem.perm_arena, sizeof(Join));
+              join->records = hash_set_init(sem.perm_arena, 1);
+        hash_set_put(&join->records, element_from);
+        result = type_join_records(join);
+        break;
+      }
+    }
+  }
   else {
     sem_error_type_mismatch(sem.current_ir->loc, to, from);
   }
@@ -4396,7 +4419,7 @@ void type_of_cell_put(Block* block, Ir** ir, Cell* cell, Type* declared, Type* t
   else if (has_flag(declared->flag, Type_Flag_comptime_const)) {
     sem_error_type(Diag_Code_assign_to_constant, sem.current_ir->loc, declared);
   }
-  else if (type_is_subtype(block, type, declared)) {
+  else if (type_is_subtype(type, declared)) {
     type = type_auto_cast(block, ir, type, declared);
 
     if (type->kind == Type_Kind_record) {
@@ -5243,7 +5266,7 @@ void sem_ir(Block* block, Ir* ir) {
       }
       else {
         Type* declared = lhs->pointer->declared;
-        if (type_is_subtype(block, rhs, declared)) {
+        if (type_is_subtype(rhs, declared)) {
           type_auto_cast(block, &ir->binary.two, rhs, declared);
         }
         else {
@@ -5414,7 +5437,7 @@ void sem_ir(Block* block, Ir* ir) {
       }
       else {
         Function* fun = fun_type->function;
-        if (type_is_subtype(block, arg_type, fun->arg)) {
+        if (type_is_subtype(arg_type, fun->arg)) {
           type_auto_cast(block, &ir->binary.two, arg_type, fun->arg);
           result = fun->ret;
         }
