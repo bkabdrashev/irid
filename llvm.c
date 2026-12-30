@@ -409,6 +409,10 @@ void llvm_ir(Ir* ir) {
     }
   } break;
   case Ir_Kind_var: {
+    if (sem_var_resolve(ir->var)) {
+      Type* type_var = type_pointer_cell(ir->var->cell, ir->var->declared);
+      type_of_ir_put(ir, type_var);
+    }
     LLVMValueRef llvm_var_init = llvm_default_of_type(ir->var->declared);
 
     if (ir->var->kind == Var_Kind_constant) {

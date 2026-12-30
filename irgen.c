@@ -2083,6 +2083,12 @@ B8 type_is_subtype_rec(Type* one, Type* two, Subtype_Visited* visited) {
   // (1..3) is subtype of 1 -- false
   // (1..2) is subtype of (1..3) -- true
   B8 result = false;
+  if (one->kind == Type_Kind_type) {
+    one = one->type;
+  }
+  if (two->kind == Type_Kind_type) {
+    two = two->type;
+  }
   if (one->kind == two->kind) {
     switch (one->kind) {
     case Type_Kind_none: {
@@ -4222,6 +4228,12 @@ Type* type_auto_cast(Block* block, Ir** ir, Type* from, Type* to) {
     return from;
   }
   Type* result = 0;
+  if (from->kind == Type_Kind_type) {
+    from = from->type;
+  }
+  if (to->kind == Type_Kind_type) {
+    to = to->type;
+  }
   if (from->kind == to->kind) {
     switch (from->kind) {
     case Type_Kind_scalar: {
@@ -6148,10 +6160,10 @@ Ir* sem_ast(Ast* ast) {
     Var* or_var = sem_var_new();
          or_var->name = str_from_cstr("__or_result");
          or_var->loc  = sem.ast_loc;
-    Ir* or_var_ir = sem_push_var(or_var);
     Ir* false_value = sem_push_int(0);
     Ir* true_value = sem_push_int(1);
     or_var->declared_ir = sem_push_binary(Ir_Kind_range, false_value, true_value);
+    Ir* or_var_ir = sem_push_var(or_var);
 
     Ast* lhs = ast->binary.lhs;
     Ir* lhs_ir = sem_ast(lhs);
@@ -6206,10 +6218,10 @@ Ir* sem_ast(Ast* ast) {
     Var* and_var = sem_var_new();
          and_var->name = str_from_cstr("__and_result");
          and_var->loc  = sem.ast_loc;
-    Ir* and_var_ir = sem_push_var(and_var);
     Ir* false_value = sem_push_int(0);
     Ir* true_value = sem_push_int(1);
     and_var->declared_ir = sem_push_binary(Ir_Kind_range, false_value, true_value);
+    Ir* and_var_ir = sem_push_var(and_var);
 
     Ast* lhs = ast->binary.lhs;
     Ast* rhs = ast->binary.rhs;

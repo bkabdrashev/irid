@@ -14,7 +14,8 @@ int main(int argc, char** argv) {
   sem_test();
   llvm_test();
   // irid_sem_path("snake.irid");
-  irid_sem_path("test.irid");
-  // irid_run_path("snake.irid");
+  irid_run_path("snake.irid");
+  // irid_sem_path("test.irid");
+  // irid_run_path("test.irid");
   return 0;
 }
