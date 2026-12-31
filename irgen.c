@@ -5321,6 +5321,9 @@ void sem_ir(Block* block, Ir* ir) {
         if (!lhs->var->declared) {
           lhs->var->declared = sem.type_none;
         }
+        if (rhs->kind == Type_Kind_type) {
+          rhs = rhs->type;
+        }
         lhs->var->declared = type_join(lhs->var->declared, rhs);
       }
       Cell* cell = lhs->var->cell;
