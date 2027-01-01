@@ -4462,7 +4462,7 @@ void type_of_cell_put(Block* block, Ir** ir, Cell* cell, Type* declared, Type* t
   else if (type_is_subtype(type, declared)) {
     type = type_auto_cast(block, ir, type, declared);
 
-    if (type->kind == Type_Kind_record) {
+    if (type->kind == Type_Kind_record && cell->cells) {
       for (I32 i = 0; i < type->record->length; i++) {
         Field field = type_record_get_by_position(type->record, i);
         Field field_decl;
@@ -4478,7 +4478,10 @@ void type_of_cell_put(Block* block, Ir** ir, Cell* cell, Type* declared, Type* t
           }
           field_decl = type_record_get_by_position(declared->record, i);
         }
-        type_of_cell_put(block, 0, &cell->cells->base[field_decl.pos], declared->record->types[i], field.type);
+        Type* declared_field = declared->record->types[i];
+        if (!has_flag(declared_field->flag, Type_Flag_comptime_const)) {
+          type_of_cell_put(block, 0, &cell->cells->base[field_decl.pos], declared->record->types[i], field.type);
+        }
       }
     }
     else if (type->kind == Type_Kind_array) {

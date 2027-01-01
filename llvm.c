@@ -781,7 +781,7 @@ void llvm_ir(Ir* ir) {
     if (type_unary->kind == Type_Kind_type) {
       result = llvm_of_ir(ir->unary);
     }
-    else if (ir->unary->kind == Ir_Kind_load) {
+    else if (ir->unary->kind == Ir_Kind_load || ir->unary->kind == Ir_Kind_typeof_load) {
       result = llvm_of_ir(ir->unary->unary);
     }
     else {

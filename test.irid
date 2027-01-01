@@ -1,4 +1,6 @@
-I32_MAX :  2147483647
-I32_MIN : -2147483647 - 1
-I32 : #type 32'#bits(I32_MIN..I32_MAX)
-putchar: #foreign.c "putchar" (char:I32)->I32
+// I32_MAX :  2147483647
+// I32_MIN : -2147483647 - 1
+// I32 : #type 32'#bits(I32_MIN..I32_MAX)
+// putchar: #foreign.c "putchar" (char:I32)->I32
+v := if 0..1 do (x:1..2) else (x:3..4)
+// a := (x:1)
